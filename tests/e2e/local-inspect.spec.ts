@@ -26,6 +26,20 @@ async function inspectLocally(page: import("@playwright/test").Page): Promise<vo
 }
 
 test.describe("local zero-upload inspect (/embed)", () => {
+  test("header sign-in opens provider choices without leaving the local viewer", async ({ page }) => {
+    await inspectLocally(page);
+    const signIn = page.getByRole("button", { name: "Sign in", exact: true });
+    await signIn.click();
+    const dialog = page.getByRole("dialog", { name: "Sign in" });
+    for (const provider of ["GitHub", "Google", "Microsoft"]) {
+      await expect(dialog.getByRole("button", { name: `Sign in with ${provider}` })).toBeVisible();
+    }
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(signIn).toBeFocused();
+    await expect(page.getByTestId("local-viewer-iframe")).toBeVisible();
+  });
+
   test("@smoke @m4 inspect locally renders Python source with zero uploads and zero external requests", async ({
     page,
     watch,

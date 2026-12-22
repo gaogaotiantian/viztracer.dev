@@ -1,7 +1,9 @@
+import { useState } from "react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router";
 import { signOut } from "../lib/auth";
 import { useSession } from "../lib/session";
-import { Button } from "./ui";
+import { SignInButtons } from "./SignInButtons";
+import { Button, Modal } from "./ui";
 
 const navCls = ({ isActive }: { isActive: boolean }) =>
   `rounded px-2 py-1 text-sm ${isActive ? "bg-slate-200 font-medium" : "text-slate-700 hover:bg-slate-100"}`;
@@ -9,6 +11,7 @@ const navCls = ({ isActive }: { isActive: boolean }) =>
 export function Layout() {
   const { me, refresh } = useSession();
   const navigate = useNavigate();
+  const [signInOpen, setSignInOpen] = useState(false);
   const user = me?.user ?? null;
   return (
     <div className="flex min-h-screen flex-col">
@@ -47,12 +50,22 @@ export function Layout() {
               </Button>
             </div>
           ) : (
-            <Link to="/#sign-in" className="text-sm text-teal-800 hover:underline">
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              className="text-sm text-teal-800 hover:underline"
+              onClick={() => setSignInOpen(true)}
+            >
               Sign in
-            </Link>
+            </button>
           )}
         </div>
       </header>
+      {signInOpen && !user && (
+        <Modal title="Sign in" onClose={() => setSignInOpen(false)}>
+          <SignInButtons />
+        </Modal>
+      )}
       <main className="flex-1">
         <Outlet />
       </main>
