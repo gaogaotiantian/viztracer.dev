@@ -1,0 +1,7 @@
+{
+  // Test-only Worker config for @cloudflare/vitest-pool-workers (Miniflare R2). Not deployed.
+  "name": "vt-storage-test",
+  "compatibility_date": "2026-06-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "r2_buckets": [{ "binding": "TRACE_BUCKET", "bucket_name": "vt-storage-test" }]
+}

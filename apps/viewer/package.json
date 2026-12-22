@@ -1,0 +1,25 @@
+{
+  "name": "@vt/viewer",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run --passWithNoTests",
+    "dev": "wrangler dev",
+    "deploy:staging": "wrangler deploy --env staging"
+  },
+  "dependencies": {
+    "@vt/contracts": "workspace:*",
+    "@vt/observability": "workspace:*",
+    "@vt/storage": "workspace:*"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261201.0",
+    "typescript": "~5.9.3",
+    "vitest": "~4.1.0",
+    "@vt/test-fixtures": "workspace:*",
+    "@cloudflare/vitest-pool-workers": "^0.23.0",
+    "wrangler": "^4.150.0"
+  }
+}

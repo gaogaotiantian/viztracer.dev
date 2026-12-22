@@ -1,0 +1,2 @@
+# Copy to .dev.vars for local Wrangler development. Keep local-only values out of source control.
+TICKET_HMAC_KEYS=k1:dev-only-ticket-signing-secret-change-this

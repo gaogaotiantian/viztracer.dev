@@ -1,0 +1,178 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Least privilege: read the repo only. The deploy job uses Cloudflare secrets, not GitHub write tokens.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    name: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # Version comes from the "packageManager" field in package.json (pnpm 10.34).
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      # Large scrubber fixtures (~250 MiB / ~600 MiB) are generated lazily by the tests and cached between runs.
+      - name: Cache generated test fixtures
+        uses: actions/cache@v4
+        with:
+          path: packages/test-fixtures/generated
+          key: test-fixtures-${{ hashFiles('packages/test-fixtures/src/**', 'packages/test-fixtures/scripts/**', 'packages/test-fixtures/vitest*.ts') }}
+
+      - name: Registry hygiene
+        run: pnpm check:hygiene
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      # tests/e2e is not a turbo workspace, so typecheck it explicitly.
+      - name: Typecheck E2E suite
+        run: pnpm exec tsc --noEmit -p tests/e2e/tsconfig.json
+
+      - name: Unit and integration tests
+        run: pnpm test
+
+  e2e:
+    name: e2e (Chromium)
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      # The viewer bundles the pinned Perfetto UI (git-ignored). Cache it keyed on the pin file.
+      - name: Cache Perfetto UI bundle
+        id: perfetto-cache
+        uses: actions/cache@v4
+        with:
+          path: apps/viewer/public/perfetto
+          key: perfetto-${{ hashFiles('apps/viewer/perfetto-version.json') }}
+
+      - name: Sync pinned Perfetto UI from public GitHub
+        if: steps.perfetto-cache.outputs.cache-hit != 'true'
+        run: pnpm sync:perfetto
+
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Playwright E2E
+        env:
+          CI: "true"
+        run: pnpm test:e2e
+
+      - name: Upload Playwright artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-artifacts
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  deploy-staging:
+    name: deploy staging
+    needs: [checks, e2e]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_STAGING == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      STAGING_BENCH_SESSION_COOKIE: ${{ secrets.STAGING_BENCH_SESSION_COOKIE }}
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Cache Perfetto UI bundle
+        id: perfetto-cache
+        uses: actions/cache@v4
+        with:
+          path: apps/viewer/public/perfetto
+          key: perfetto-${{ hashFiles('apps/viewer/perfetto-version.json') }}
+
+      - name: Sync pinned Perfetto UI from public GitHub
+        if: steps.perfetto-cache.outputs.cache-hit != 'true'
+        run: pnpm sync:perfetto
+
+      - name: Guard staging origins
+        env:
+          VITE_VIEWER_ORIGIN: ${{ vars.STAGING_VIEWER_ORIGIN }}
+          STAGING_APP_ORIGIN: ${{ vars.STAGING_APP_ORIGIN }}
+        run: |
+          test -n "$VITE_VIEWER_ORIGIN" || { echo "vars.STAGING_VIEWER_ORIGIN is required"; exit 1; }
+          test -n "$STAGING_APP_ORIGIN" || { echo "vars.STAGING_APP_ORIGIN is required"; exit 1; }
+
+      # The viewer origin is baked into dist/_headers (CSP frame-src) at build time, so build per environment.
+      - name: Build SPA for staging
+        env:
+          VITE_VIEWER_ORIGIN: ${{ vars.STAGING_VIEWER_ORIGIN }}
+          VITE_TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY_STAGING }}
+          VITE_ALLOW_TEST_TURNSTILE: "0"
+        run: pnpm --filter @vt/web build
+
+      - name: Apply D1 migrations (staging, remote)
+        run: pnpm --filter @vt/api exec wrangler d1 migrations apply DB --remote --env staging
+
+      - name: Deploy API Worker (staging)
+        run: pnpm --filter @vt/api exec wrangler deploy --env staging
+
+      - name: Deploy viewer Worker (staging)
+        run: pnpm --filter @vt/viewer exec wrangler deploy --env staging
+
+      # Optional: real CPU/throughput numbers for a 25 MiB trace. Needs a registered session cookie (anonymous cap is 10 MiB).
+      - name: Staging benchmark (25 MiB, optional)
+        env:
+          BENCH_APP_ORIGIN: ${{ vars.STAGING_APP_ORIGIN }}
+          BENCH_VIEWER_ORIGIN: ${{ vars.STAGING_VIEWER_ORIGIN }}
+        if: env.STAGING_BENCH_SESSION_COOKIE != ''
+        run: >-
+          node --experimental-strip-types scripts/bench-stream-cpu.ts
+          --app-origin "$BENCH_APP_ORIGIN"
+          --viewer-origin "$BENCH_VIEWER_ORIGIN"
+          --size-mib 25
+          --session-cookie "$STAGING_BENCH_SESSION_COOKIE"

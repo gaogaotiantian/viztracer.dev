@@ -1,0 +1,72 @@
+import { ApiError } from "@vt/contracts";
+import type { AppEnv, AppVariables } from "@vt/contracts/env";
+import type { MiddlewareHandler } from "hono";
+
+type Env = { Bindings: AppEnv; Variables: AppVariables };
+
+/** App-origin CSP (PLAN §14.1). Must stay identical to the Vite-generated `apps/web/dist/_headers`. */
+export function appCsp(viewerOrigin: string): string {
+  return [
+    "default-src 'self'",
+    "script-src 'self' https://challenges.cloudflare.com",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: https:",
+    `frame-src ${viewerOrigin} https://challenges.cloudflare.com`,
+    "connect-src 'self'",
+    "worker-src 'self' blob:",
+    "frame-ancestors 'none'",
+    "object-src 'none'",
+    "base-uri 'self'",
+  ].join("; ");
+}
+
+export function appSecurityHeaders(viewerOrigin: string): Record<string, string> {
+  return {
+    "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": appCsp(viewerOrigin),
+  };
+}
+
+/** Adds the app security headers to every Worker response (unless a route already set its own value). */
+export function securityHeaders(): MiddlewareHandler<Env> {
+  return async (c, next) => {
+    await next();
+    for (const [k, v] of Object.entries(appSecurityHeaders(c.env.VIEWER_ORIGIN))) {
+      if (!c.res.headers.has(k)) c.res.headers.set(k, v);
+    }
+  };
+}
+
+const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+/**
+ * Strict CSRF guard for every mutating `/api/v1/*` request (PLAN §14.1):
+ * 1. `Origin` must equal `APP_ORIGIN` exactly (blocks same-site `viewer.<domain>` POSTs, even body-less ones).
+ * 2. Requests carrying a body must use `application/json`, except `PUT /api/v1/uploads` which must be
+ *    `application/gzip`. Body-less DELETE / POST (e.g. share/rotate) need no Content-Type.
+ */
+export function csrfGuard(): MiddlewareHandler<Env> {
+  return async (c, next) => {
+    const method = c.req.method.toUpperCase();
+    if (!MUTATING.has(method)) return next();
+    if (c.req.header("Origin") !== c.env.APP_ORIGIN) {
+      throw new ApiError("INVALID_ORIGIN", "Cross-origin request rejected");
+    }
+    const path = new URL(c.req.url).pathname;
+    const contentType = (c.req.header("Content-Type") ?? "").toLowerCase();
+    if (method === "PUT" && path === "/api/v1/uploads") {
+      if (contentType.split(";")[0]?.trim() !== "application/gzip") {
+        throw new ApiError("VALIDATION_ERROR", "Content-Type must be application/gzip");
+      }
+      return next();
+    }
+    const hasBody = c.req.raw.body !== null && c.req.header("Content-Length") !== "0";
+    if (hasBody && !contentType.startsWith("application/json")) {
+      throw new ApiError("VALIDATION_ERROR", "Content-Type must be application/json");
+    }
+    return next();
+  };
+}

@@ -1,0 +1,69 @@
+import { SEED_CREATED_AT, seedTrace } from "@vt/test-fixtures";
+import { describe, expect, it } from "vitest";
+import { db, makeCoreApp, traceId } from "./support";
+
+const INDEX = `<!doctype html><html><head><title>VizTracer</title>
+<meta name="description" content="generic desc">
+<meta property="og:title" content="VizTracer">
+<meta property="og:description" content="generic og desc">
+<meta name="twitter:title" content="VizTracer">
+<meta name="twitter:description" content="generic tw desc">
+</head><body><div id="root"></div></body></html>`;
+const assets = {
+  ASSETS: {
+    fetch: async () => new Response(INDEX, { headers: { "Content-Type": "text/html" } }),
+  } as unknown as Fetcher,
+};
+const t = makeCoreApp();
+
+describe("GET /s/:token", () => {
+  it("injects escaped bounded OG tags for an active unlisted trace", async () => {
+    const evil = `"><script>alert(1)</script>${"x".repeat(300)}`;
+    const token = "OgTokenActive00000001";
+    await seedTrace(db(), {
+      id: traceId("C", 1),
+      visibility: "unlisted_link",
+      shareToken: token,
+      title: evil,
+      summary: { durationMs: 1500, eventCount: 12345, viztracerVersion: "2.0.1" },
+    });
+    const res = await t.request(`/s/${token}`, {}, assets);
+    const html = await res.text();
+    expect(res.status).toBe(200);
+    expect(html).not.toContain("<script>");
+    expect(html).not.toContain('"><script');
+    expect(html).toContain('<meta property="og:title" content="&quot; script alert(1) /script xxx');
+    expect(html).toContain("1.50 s · 12,345 events · VizTracer 2.0.1");
+    expect(html).not.toContain("generic og desc");
+    expect(html).toMatch(/<title>[^<]{1,140}<\/title>/);
+    expect(html).toContain('<div id="root">');
+    expect(res.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
+    expect(res.headers.get("Referrer-Policy")).toBe("no-referrer");
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(res.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
+  });
+
+  it("serves the generic page without trace data for unknown, private and expired tokens", async () => {
+    await seedTrace(db(), {
+      id: traceId("C", 2),
+      visibility: "private",
+      shareToken: "OgPrivate0000000001",
+      title: "SECRET-TITLE",
+    });
+    await seedTrace(db(), {
+      id: traceId("C", 3),
+      visibility: "unlisted_link",
+      shareToken: "OgExpired0000000001",
+      title: "SECRET-TITLE",
+      expiresAt: SEED_CREATED_AT,
+    });
+    for (const token of ["OgUnknown0000000001", "OgPrivate0000000001", "OgExpired0000000001", "x"]) {
+      const res = await t.request(`/s/${token}`, {}, assets);
+      const html = await res.text();
+      expect(res.status).toBe(200);
+      expect(html).toBe(INDEX);
+      expect(html).not.toContain("SECRET-TITLE");
+      expect(res.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
+    }
+  });
+});

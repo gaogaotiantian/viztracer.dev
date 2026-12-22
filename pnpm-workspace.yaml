@@ -1,0 +1,11 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# Supply-chain hygiene: never resolve package versions published less than 7 days ago.
+minimumReleaseAge: 10080
+
+onlyBuiltDependencies:
+  - esbuild
+  - workerd
+  - sharp

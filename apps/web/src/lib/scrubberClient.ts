@@ -1,0 +1,87 @@
+import type {
+  ErrorCode,
+  InspectResult,
+  PrepareOptions,
+  PrepareResult,
+  ScrubberRequest,
+  ScrubberResponse,
+} from "@vt/contracts";
+
+export type ScrubPhase = Extract<ScrubberResponse, { type: "PROGRESS" }>["phase"];
+export type ProgressFn = (phase: ScrubPhase, percent: number) => void;
+
+export class ScrubberClientError extends Error {
+  readonly code: ErrorCode;
+  constructor(code: ErrorCode, message: string) {
+    super(message);
+    this.name = "ScrubberClientError";
+    this.code = code;
+  }
+  get cancelled(): boolean {
+    return this.code === "INTERNAL_ERROR" && this.message === "CANCELLED";
+  }
+}
+
+export interface ScrubberTask<T> {
+  promise: Promise<T>;
+  cancel(): void;
+}
+
+export interface ScrubberClient {
+  inspect(file: File, onProgress?: ProgressFn): ScrubberTask<InspectResult>;
+  prepare(file: File, options: PrepareOptions, onProgress?: ProgressFn): ScrubberTask<PrepareResult>;
+}
+
+/** Minimal surface of a Worker so tests can inject a fake. */
+export interface WorkerLike {
+  postMessage(message: ScrubberRequest): void;
+  addEventListener(type: "message", listener: (ev: MessageEvent<ScrubberResponse>) => void): void;
+}
+
+let counter = 0;
+const nextId = () => `req_${Date.now().toString(36)}_${(counter++).toString(36)}`;
+
+export function createScrubberClient(worker: WorkerLike): ScrubberClient {
+  const pending = new Map<
+    string,
+    { resolve(v: unknown): void; reject(e: unknown): void; onProgress: ProgressFn | undefined }
+  >();
+  worker.addEventListener("message", (ev) => {
+    const msg = ev.data;
+    const p = pending.get(msg.id);
+    if (!p) return;
+    if (msg.type === "PROGRESS") {
+      p.onProgress?.(msg.phase, msg.percent);
+      return;
+    }
+    pending.delete(msg.id);
+    if (msg.type === "ERROR") p.reject(new ScrubberClientError(msg.code, msg.message));
+    else p.resolve(msg.result);
+  });
+
+  function start<T>(build: (id: string) => ScrubberRequest, onProgress?: ProgressFn): ScrubberTask<T> {
+    const id = nextId();
+    const promise = new Promise<T>((resolve, reject) => {
+      pending.set(id, { resolve: (v) => resolve(v as T), reject, onProgress });
+    });
+    worker.postMessage(build(id));
+    return { promise, cancel: () => worker.postMessage({ id: nextId(), type: "CANCEL", idToCancel: id }) };
+  }
+
+  return {
+    inspect: (file, onProgress) => start<InspectResult>((id) => ({ id, type: "INSPECT", file }), onProgress),
+    prepare: (file, options, onProgress) =>
+      start<PrepareResult>((id) => ({ id, type: "PREPARE_UPLOAD", file, options }), onProgress),
+  };
+}
+
+let shared: ScrubberClient | null = null;
+
+/** Lazily spawns the single shared scrubber worker (same-origin module worker; CSP worker-src 'self'). */
+export function getScrubberClient(): ScrubberClient {
+  if (!shared) {
+    const worker = new Worker(new URL("../workers/scrubber.worker.ts", import.meta.url), { type: "module" });
+    shared = createScrubberClient(worker);
+  }
+  return shared;
+}

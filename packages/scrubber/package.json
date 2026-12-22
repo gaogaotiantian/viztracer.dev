@@ -1,0 +1,23 @@
+{
+  "name": "@vt/scrubber",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@vt/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261201.0",
+    "typescript": "~5.9.3",
+    "vitest": "~4.1.0",
+    "@vt/test-fixtures": "workspace:*",
+    "@types/node": "^22.0.0"
+  }
+}

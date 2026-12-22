@@ -1,0 +1,30 @@
+{
+  "name": "viztracer.dev",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "packageManager": "pnpm@10.34.10",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test:e2e": "playwright test -c tests/e2e/playwright.config.ts",
+    "sync:perfetto": "scripts/sync-perfetto.sh --from-pin",
+    "check:hygiene": "scripts/check-hygiene.sh"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.0",
+    "@cloudflare/workers-types": "^5.20261201.0",
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^22.0.0",
+    "turbo": "^2.11.0",
+    "typescript": "~5.9.3",
+    "vitest": "~4.1.0",
+    "wrangler": "^4.150.0"
+  }
+}

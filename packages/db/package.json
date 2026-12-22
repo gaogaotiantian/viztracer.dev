@@ -1,0 +1,28 @@
+{
+  "name": "@vt/db",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./schema": "./src/schema/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run --passWithNoTests",
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "@vt/contracts": "workspace:*",
+    "drizzle-orm": "^0.45.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261201.0",
+    "typescript": "~5.9.3",
+    "vitest": "~4.1.0",
+    "drizzle-kit": "^0.31.4",
+    "@vt/test-fixtures": "workspace:*",
+    "@cloudflare/vitest-pool-workers": "^0.23.0",
+    "wrangler": "^4.150.0"
+  }
+}

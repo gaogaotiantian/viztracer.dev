@@ -1,0 +1,242 @@
+import { env } from "cloudflare:workers";
+import { createAuth, SESSION_COOKIE_NAME } from "@vt/auth";
+import { MeResponseSchema } from "@vt/contracts";
+import type { AppEnv } from "@vt/contracts/env";
+import { seedTrace, seedUser } from "@vt/test-fixtures";
+import { describe, expect, it } from "vitest";
+import { authContext, requireAdmin, requireUser } from "../../src/middleware/auth";
+import { createAuthRoutes } from "../../src/routes/auth";
+import { type ApiApp, makeTestApp, VIEWER_ORIGIN } from "../harness";
+
+const mount = (app: ApiApp) => {
+  app.use("*", authContext());
+  app.route("/", createAuthRoutes());
+  app.get("/api/v1/user-only", requireUser(), (c) => c.json({ ok: true }));
+  app.get("/api/v1/admin-only", requireAdmin(), (c) => c.json({ ok: true }));
+};
+
+async function signedCookie(token: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(env.BETTER_AUTH_SECRET),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(token));
+  const b64 = btoa(String.fromCharCode(...new Uint8Array(sig)));
+  return `${SESSION_COOKIE_NAME}=${encodeURIComponent(`${token}.${b64}`)}`;
+}
+
+async function seedSession(userId: string, token: string): Promise<string> {
+  await env.DB.prepare(
+    "INSERT INTO sessions (id, user_id, token, expires_at, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, 1, 1)",
+  )
+    .bind(`sess_${token}`, userId, token, Date.now() + 86_400_000)
+    .run();
+  return signedCookie(token);
+}
+
+describe("session resolution and /me", () => {
+  const t = makeTestApp(mount);
+
+  it("anonymous /me returns anonymous tier; no cookie skips session lookup", async () => {
+    const res = await t.request("/api/v1/me");
+    expect(res.status).toBe(200);
+    const me = MeResponseSchema.parse(await res.json());
+    expect(me.user).toBeNull();
+    expect(me.limits.maxUploadsPerDay).toBe(3);
+    expect((await t.request("/api/v1/user-only")).status).toBe(401);
+    expect((await t.request("/api/v1/admin-only")).status).toBe(401);
+  });
+
+  it("resolves a signed __Host-vt_session cookie; rejects a tampered one", async () => {
+    const id = await seedUser(env.DB, { quotaTraceCount: 2, quotaUsedBytes: 99 });
+    const cookie = await seedSession(id, "tok_registered_1");
+    const res = await t.request("/api/v1/me", { headers: { Cookie: cookie } });
+    const me = MeResponseSchema.parse(await res.json());
+    expect(me.user?.id).toBe(id);
+    expect(me.user?.isAdmin).toBe(false);
+    expect(me.limits.maxUploadsPerDay).toBe(15);
+    expect(me.usage).toMatchObject({ usedBytes: 99, traceCount: 2 });
+    expect((await t.request("/api/v1/user-only", { headers: { Cookie: cookie } })).status).toBe(200);
+    expect((await t.request("/api/v1/admin-only", { headers: { Cookie: cookie } })).status).toBe(403);
+
+    const bad = await t.request("/api/v1/me", { headers: { Cookie: `${cookie}x` } });
+    expect(MeResponseSchema.parse(await bad.json()).user).toBeNull();
+  });
+
+  it("isAdmin only for ids in ADMIN_USER_IDS; suspended and deleting users are blocked", async () => {
+    const admin = await seedUser(env.DB, { id: "user_admin" });
+    const adminCookie = await seedSession(admin, "tok_admin_1");
+    expect((await t.request("/api/v1/admin-only", { headers: { Cookie: adminCookie } })).status).toBe(200);
+    const me = MeResponseSchema.parse(
+      await (await t.request("/api/v1/me", { headers: { Cookie: adminCookie } })).json(),
+    );
+    expect(me.user?.isAdmin).toBe(true);
+
+    const lookalike = await seedUser(env.DB, { id: "user_admin2" });
+    const lookCookie = await seedSession(lookalike, "tok_look_1");
+    expect((await t.request("/api/v1/admin-only", { headers: { Cookie: lookCookie } })).status).toBe(403);
+
+    const sus = await seedUser(env.DB, { status: "suspended" });
+    const susRes = await t.request("/api/v1/user-only", {
+      headers: { Cookie: await seedSession(sus, "tok_sus_1") },
+    });
+    expect(susRes.status).toBe(403);
+    const del = await seedUser(env.DB, { status: "deleting" });
+    const delRes = await t.request("/api/v1/user-only", {
+      headers: { Cookie: await seedSession(del, "tok_del_1") },
+    });
+    expect(delRes.status).toBe(409);
+  });
+});
+
+describe("Better Auth configuration", () => {
+  it("nulls OAuth tokens on account create and update", async () => {
+    const id = await seedUser(env.DB, { withProfile: false });
+    const auth = createAuth(env as unknown as AppEnv);
+    const ctx = await auth.$context;
+    const created = await ctx.internalAdapter.createAccount({
+      userId: id,
+      providerId: "github",
+      accountId: "gh-1",
+      accessToken: "secret-access",
+      refreshToken: "secret-refresh",
+      idToken: "secret-id",
+      scope: "read:user",
+    });
+    await ctx.internalAdapter.updateAccount(created.id, { accessToken: "new-secret", idToken: "x" });
+    const row = await env.DB.prepare(
+      "SELECT access_token, refresh_token, id_token, access_token_expires_at, scope FROM accounts WHERE id = ?",
+    )
+      .bind(created.id)
+      .first();
+    expect(row).toEqual({
+      access_token: null,
+      refresh_token: null,
+      id_token: null,
+      access_token_expires_at: null,
+      scope: null,
+    });
+  });
+
+  it("user creation ensures a profile", async () => {
+    const auth = createAuth(env as unknown as AppEnv);
+    const ctx = await auth.$context;
+    const user = await ctx.internalAdapter.createUser(
+      {
+        name: "N",
+        email: "new@example.test",
+        emailVerified: true,
+      },
+      { method: "oauth" },
+    );
+    const row = await env.DB.prepare("SELECT status FROM user_profiles WHERE user_id = ?")
+      .bind(user.id)
+      .first();
+    expect(row).toEqual({ status: "active" });
+  });
+
+  it("session cookie is exactly __Host-vt_session with strict attributes and no Domain", async () => {
+    const t = makeTestApp(mount);
+    const id = await seedUser(env.DB);
+    const cookie = await seedSession(id, "tok_signout_1");
+    const res = await t.request("/api/auth/sign-out", {
+      method: "POST",
+      headers: { Cookie: cookie, "Content-Type": "application/json", Origin: "https://app.test" },
+      body: "{}",
+    });
+    expect(res.status).toBe(200);
+    const cookies = res.headers.getSetCookie();
+    expect(cookies.length).toBeGreaterThan(0);
+    const session = cookies.find((c) => c.startsWith("__Host-vt_session="));
+    expect(session).toBeDefined();
+    expect(session).toMatch(/Max-Age=0/i);
+    expect(session).toMatch(/; Secure/i);
+    expect(session).toMatch(/; HttpOnly/i);
+    expect(session).toMatch(/SameSite=Lax/i);
+    expect(session).toMatch(/Path=\//);
+    for (const c of cookies) {
+      expect(c).not.toMatch(/Domain=/i);
+      expect(c.startsWith("__Host-")).toBe(true);
+    }
+  });
+});
+
+describe("DELETE /api/v1/me", () => {
+  const t = makeTestApp(mount);
+
+  it("deletes the account with active, expired, deleted and quarantined traces", async () => {
+    const id = await seedUser(env.DB);
+    const cookie = await seedSession(id, "tok_victim_1");
+    await env.DB.prepare(
+      "INSERT INTO accounts (id, user_id, provider_id, account_id, created_at, updated_at) VALUES ('acc_v', ?1, 'github', 'v1', 1, 1)",
+    )
+      .bind(id)
+      .run();
+    const put = async (key: string) => env.TRACE_BUCKET.put(key, "data");
+    const active = await seedTrace(env.DB, { ownerId: id, title: "secret title" });
+    const expired = await seedTrace(env.DB, { ownerId: id, expiresAt: 1 });
+    const deleted = await seedTrace(env.DB, { ownerId: id, state: "deleted" });
+    const quarantined = await seedTrace(env.DB, { ownerId: id, state: "quarantined" });
+    const rows = await env.DB.prepare("SELECT id, r2_key FROM traces WHERE owner_id = ?").bind(id).all<{
+      id: string;
+      r2_key: string;
+    }>();
+    for (const r of rows.results) await put(r.r2_key);
+    const keyOf = (traceId: string) => rows.results.find((r) => r.id === traceId)?.r2_key ?? "";
+
+    const res = await t.request("/api/v1/me", { method: "DELETE", headers: { Cookie: cookie } });
+    expect(res.status).toBe(204);
+    const setCookie = res.headers.get("Set-Cookie") ?? "";
+    expect(setCookie).toContain(`${SESSION_COOKIE_NAME}=;`);
+    expect(setCookie).toContain("Max-Age=0");
+    expect(setCookie).toContain("Secure");
+    expect(setCookie).not.toContain("Domain");
+
+    for (const table of ["users", "sessions", "accounts", "user_profiles"]) {
+      const col = table === "users" ? "id" : "user_id";
+      expect(
+        await env.DB.prepare(`SELECT 1 AS x FROM ${table} WHERE ${col} = ?`).bind(id).first(),
+      ).toBeNull();
+    }
+    const after = await env.DB.prepare(
+      "SELECT id, owner_id, state, title, r2_purged_at FROM traces WHERE id IN (?, ?, ?, ?)",
+    )
+      .bind(active, expired, deleted, quarantined)
+      .all<{
+        id: string;
+        owner_id: string | null;
+        state: string;
+        title: string;
+        r2_purged_at: number | null;
+      }>();
+    for (const r of after.results) {
+      expect(r.owner_id).toBeNull();
+      if (r.id === quarantined) {
+        expect(r.state).toBe("quarantined");
+        expect(r.r2_purged_at).toBeNull();
+        expect(await env.TRACE_BUCKET.head(keyOf(r.id))).not.toBeNull();
+      } else {
+        expect(r.state).toBe("deleted");
+        expect(r.title).toBe("[deleted]");
+        expect(r.r2_purged_at).not.toBeNull();
+        expect(await env.TRACE_BUCKET.head(keyOf(r.id))).toBeNull();
+      }
+    }
+  });
+
+  it("rejects viewer-origin requests and anonymous callers", async () => {
+    const id = await seedUser(env.DB);
+    const cookie = await seedSession(id, "tok_csrf_1");
+    const csrf = await t.request("/api/v1/me", {
+      method: "DELETE",
+      headers: { Cookie: cookie, Origin: VIEWER_ORIGIN },
+    });
+    expect(csrf.status).toBe(403);
+    expect(((await csrf.json()) as { error: { code: string } }).error.code).toBe("INVALID_ORIGIN");
+    expect(await env.DB.prepare("SELECT 1 AS x FROM users WHERE id = ?").bind(id).first()).not.toBeNull();
+    expect((await t.request("/api/v1/me", { method: "DELETE" })).status).toBe(401);
+  });
+});

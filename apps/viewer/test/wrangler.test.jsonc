@@ -1,0 +1,9 @@
+{
+  // Test-only Worker config for @cloudflare/vitest-pool-workers. ASSETS is faked inside the tests. Not deployed.
+  "name": "vt-viewer-test",
+  "main": "../src/index.ts",
+  "compatibility_date": "2026-06-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "r2_buckets": [{ "binding": "TRACE_BUCKET", "bucket_name": "vt-viewer-test" }],
+  "analytics_engine_datasets": [{ "binding": "ANALYTICS", "dataset": "vt_events_test" }]
+}

@@ -1,0 +1,92 @@
+import type { UserRepo } from "@vt/contracts";
+import type { AppEnv } from "@vt/contracts/env";
+import { authSchema, createDb, createRepos } from "@vt/db";
+import { betterAuth } from "better-auth";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+
+export const SESSION_COOKIE_NAME = "__Host-vt_session";
+export const AUTH_BASE_PATH = "/api/auth";
+const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
+
+export interface CreateAuthOptions {
+  /** Defaults to `createRepos(env.DB).users`. */
+  users?: UserRepo;
+  now?: () => number;
+}
+
+/** Columns that would hold provider credentials; they are never persisted (PLAN §13.1). */
+const NULLED_ACCOUNT_FIELDS = {
+  accessToken: null,
+  refreshToken: null,
+  idToken: null,
+  accessTokenExpiresAt: null,
+  refreshTokenExpiresAt: null,
+  scope: null,
+} as const;
+
+/**
+ * Better Auth instance for the API Worker. Cheap to construct; build one per request from `c.env`.
+ *
+ * Cookies: every Better Auth cookie is `__Host-` prefixed with explicit `Secure; HttpOnly; SameSite=Lax; Path=/`
+ * and no `Domain`. The session cookie is exactly `__Host-vt_session`. Better Auth's automatic `__Secure-` prefix is
+ * disabled (`useSecureCookies: false`) because it would be prepended to our name; `Secure` is forced via attributes.
+ */
+export function createAuth(env: AppEnv, opts: CreateAuthOptions = {}) {
+  const users = opts.users ?? createRepos(env.DB).users;
+  const now = opts.now ?? Date.now;
+  return betterAuth({
+    appName: "viztracer.dev",
+    baseURL: env.APP_ORIGIN,
+    basePath: AUTH_BASE_PATH,
+    secret: env.BETTER_AUTH_SECRET,
+    trustedOrigins: [env.APP_ORIGIN],
+    telemetry: { enabled: false },
+    database: drizzleAdapter(createDb(env.DB), { provider: "sqlite", usePlural: true, schema: authSchema }),
+    emailAndPassword: { enabled: false },
+    socialProviders: {
+      github: { clientId: env.GITHUB_CLIENT_ID, clientSecret: env.GITHUB_CLIENT_SECRET },
+      google: { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET },
+      microsoft: {
+        clientId: env.MICROSOFT_CLIENT_ID,
+        clientSecret: env.MICROSOFT_CLIENT_SECRET,
+        tenantId: "common",
+      },
+    },
+    account: {
+      // Social sign-in only; no token storage in cookies either.
+      storeAccountCookie: false,
+    },
+    session: {
+      expiresIn: SESSION_MAX_AGE_SECONDS,
+      cookieCache: { enabled: false },
+    },
+    advanced: {
+      useSecureCookies: false,
+      cookiePrefix: "__Host-vt",
+      crossSubDomainCookies: { enabled: false },
+      defaultCookieAttributes: { secure: true, httpOnly: true, sameSite: "lax", path: "/" },
+      cookies: {
+        session_token: {
+          name: SESSION_COOKIE_NAME,
+          attributes: { secure: true, httpOnly: true, sameSite: "lax", path: "/" },
+        },
+      },
+      ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
+    },
+    databaseHooks: {
+      user: {
+        create: {
+          after: async (user) => {
+            await users.ensureProfile(user.id, now());
+          },
+        },
+      },
+      account: {
+        create: { before: async (account) => ({ data: { ...account, ...NULLED_ACCOUNT_FIELDS } }) },
+        update: { before: async (account) => ({ data: { ...account, ...NULLED_ACCOUNT_FIELDS } }) },
+      },
+    },
+  });
+}
+
+export type Auth = ReturnType<typeof createAuth>;

@@ -1,0 +1,10 @@
+{
+  "source": {
+    "type": "git",
+    "repo": "https://github.com/gaogaotiantian/viztracer.git",
+    "commit": "c05b3842a56945b268cecda56da0e22e5bad0ed6",
+    "path": "src/viztracer/web_dist"
+  },
+  "version": "v59.1-4f100e932",
+  "previousVersion": null
+}
