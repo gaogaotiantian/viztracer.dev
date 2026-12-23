@@ -50,14 +50,20 @@ type Handled = { response: Response; route: RouteHeaders };
 
 const notFound = (): Handled => ({ response: plain(404, "Not found"), route: {} });
 
-/** Fetch a static asset; non-200 (404, redirects) responses keep the default CSP so nothing leaks a wider policy. */
+/**
+ * Fetch a static asset. A 304 gets the same route headers as the 200, because browsers merge a 304's headers into
+ * the cached response (RFC 9111 §4.3.4). Other statuses (404, redirects) keep the default CSP so nothing leaks a
+ * wider policy.
+ */
 async function asset(request: Request, env: ViewerEnv, route: RouteHeaders): Promise<Handled> {
   const response = await env.ASSETS.fetch(request);
-  return { response, route: response.status === 200 ? route : {} };
+  const ok = response.status === 200 || response.status === 304;
+  return { response, route: ok ? route : {} };
 }
 
 async function embedPage(request: Request, env: ViewerEnv): Promise<Handled> {
   const handled = await asset(request, env, { csp: embedCsp(env.APP_ORIGIN), cacheControl: SHORT_CACHE });
+  // A 304 has no body (the browser's cached copy is already rewritten); it keeps the route headers from `asset`.
   if (handled.response.status !== 200) return handled;
   // embed.js has no inline config: the app origin travels in a <meta> that the Worker fills in.
   const rewritten = new HTMLRewriter()

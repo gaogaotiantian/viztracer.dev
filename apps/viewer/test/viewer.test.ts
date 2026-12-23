@@ -11,6 +11,7 @@ const VERSION = "v59.1-4f100e932";
 const TID = "tr_0123456789ABCDEFG";
 const KEY = `traces/${TID}.json.gz`;
 const GZ = new Uint8Array([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3, 1, 2, 3]);
+const ETAG = '"asset-v1"';
 
 const FILES: Record<string, { body: string; type: string }> = {
   "/embed": {
@@ -36,7 +37,8 @@ const ASSETS = {
     const request = input instanceof Request ? input : new Request(input);
     const file = FILES[new URL(request.url).pathname];
     if (!file) return new Response("nope", { status: 404 });
-    const headers = new Headers({ "Content-Type": file.type, "Set-Cookie": "leak=1" });
+    const headers = new Headers({ "Content-Type": file.type, "Set-Cookie": "leak=1", ETag: ETAG });
+    if (request.headers.get("If-None-Match") === ETAG) return new Response(null, { status: 304, headers });
     return new Response(file.body, { headers });
   },
 } as unknown as Fetcher;
@@ -182,6 +184,23 @@ describe("embed", () => {
   it("injects APP_ORIGIN into the vt-app-origin meta", async () => {
     const html = await (await call("/embed")).text();
     expect(html).toContain(`name="vt-app-origin" content="${APP}"`);
+  });
+});
+
+describe("conditional requests", () => {
+  // Browsers merge a 304's headers into the cached response, so a default CSP here would block framing on revisit.
+  it("gives a 304 the same CSP and Cache-Control as the 200", async () => {
+    for (const path of ["/perfetto/", "/embed"]) {
+      const full = await call(path);
+      const revalidated = await call(path, { headers: { "If-None-Match": ETAG } });
+      expect(full.status, path).toBe(200);
+      expect(revalidated.status, path).toBe(304);
+      for (const name of ["Content-Security-Policy", "Cache-Control"]) {
+        expect(revalidated.headers.get(name), `${path} ${name}`).toBe(full.headers.get(name));
+      }
+      expect(revalidated.headers.get("Content-Security-Policy")).not.toBe(DEFAULT_CSP);
+      expectDefaults(revalidated);
+    }
   });
 });
 
