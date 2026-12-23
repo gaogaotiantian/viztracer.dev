@@ -2,8 +2,6 @@ import type { ReactNode } from "react";
 import { Navigate, useParams } from "react-router";
 import { PageTitle } from "../components/ui";
 
-const domain = () => window.location.hostname;
-
 const PAGES: Record<string, { title: string; body: () => ReactNode }> = {
   terms: {
     title: "Terms of Service",
@@ -20,7 +18,9 @@ const PAGES: Record<string, { title: string; body: () => ReactNode }> = {
           free-account uploads expire after 30 days unless extended.
         </p>
         <p>
-          We may remove content or suspend accounts that violate these terms or the Acceptable Use Policy.
+          We may remove content or suspend accounts that violate these terms or the Acceptable Use Policy. We
+          may remove content that we believe infringes others’ rights and may suspend or terminate accounts of
+          users who repeatedly do so.
         </p>
       </>
     ),
@@ -76,21 +76,33 @@ const PAGES: Record<string, { title: string; body: () => ReactNode }> = {
     ),
   },
   dmca: {
-    title: "DMCA & Abuse",
+    title: "Copyright & Abuse",
     body: () => (
       <>
         <p>
-          Report abusive or infringing content with the “Report abuse” button on any shared trace, or email{" "}
-          <strong>abuse@{domain()}</strong>. Include the share link and a description of the problem.
+          To report content that infringes your copyright, or that is otherwise abusive or illegal, use the
+          “Report abuse” button on the shared trace or email{" "}
+          <a className="text-teal-800 underline" href="mailto:abuse@viztracer.dev">
+            abuse@viztracer.dev
+          </a>
+          .
         </p>
+        <p>For copyright complaints, please include the following information.</p>
+        <ul className="list-disc pl-6">
+          <li>The share link or links</li>
+          <li>The work you believe is infringed</li>
+          <li>Your name and contact details</li>
+          <li>
+            A statement that you own the rights or are authorized to act for the owner and that you believe
+            the use is unauthorized
+          </li>
+        </ul>
         <p>
-          For copyright notices under the DMCA, send the required elements (identification of the work, the
-          infringing link, your contact information, a good-faith statement, and a statement under penalty of
-          perjury with your signature) to our designated agent.
+          We review reports and remove or disable access to infringing content promptly. If your content was
+          removed and you believe that was a mistake, email us at the same address and we will take another
+          look.
         </p>
-        <p className="rounded bg-amber-50 p-2 text-amber-900">
-          TODO (launch gate): designated DMCA agent name and registration number.
-        </p>
+        <p>We may suspend or terminate accounts that repeatedly upload infringing content.</p>
       </>
     ),
   },
