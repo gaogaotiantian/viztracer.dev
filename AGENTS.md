@@ -1,9 +1,9 @@
 # AGENTS.md — viztracer.dev (VizTracer Web Platform)
 
-The full design blueprint is `PLAN.md`, a private document kept outside version control (it is
-not in this repository; code comments cite its sections as `PLAN §N`). If you have a local copy at
-the repository root, read it before changing anything. This file holds the operational rules every
-coding agent must follow.
+The full design blueprint is `PLAN.md`, a private document kept outside this repository (code
+comments cite its sections as `PLAN §N`). Maintainers keep it in a separate private repository
+cloned at `.private/` (git-ignored); if you have `.private/PLAN.md`, read it before changing
+anything. This file holds the operational rules every coding agent must follow.
 
 ## Scope
 

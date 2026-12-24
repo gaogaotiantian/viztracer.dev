@@ -19,3 +19,5 @@ playwright-report/
 blob-report/
 # Generated large fixtures
 packages/test-fixtures/generated/
+# Private notes (PLAN.md etc.): a separate private clone, never part of this repository
+.private/
