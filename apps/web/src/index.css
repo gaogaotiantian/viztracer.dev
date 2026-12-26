@@ -1,1 +1,41 @@
 @import "tailwindcss";
+
+html {
+  font-size: max(1rem, 0.6875rem + 0.35vw);
+}
+
+/* Tailwind 4 resets buttons to the default cursor; keep the pointer like links. */
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+/* Plain links get the same teal focus ring as buttons instead of the browser default. */
+a:focus-visible {
+  outline: 2px solid var(--color-teal-600);
+  outline-offset: 2px;
+}
+
+.home-hero {
+  background:
+    radial-gradient(ellipse at 50% 40%, #ccfbf155, transparent 70%),
+    linear-gradient(180deg, #f0fdfa55, #f8fafc 90%);
+}
+
+/* Reserve room below the card while the desktop privacy popover is open. */
+@media (min-width: 40rem) {
+  .home-hero:has([data-testid="privacy-change"][aria-expanded="true"]) {
+    padding-bottom: 20rem;
+  }
+}
+
+/* At large desktop sizes, widen app and chrome containers with the viewport; prose (max-w-3xl) stays narrow. */
+@media (min-width: 1920px) {
+  :root {
+    --container-4xl: max(56rem, 50vw);
+    --container-6xl: max(72rem, 65vw);
+    --container-7xl: max(80rem, 72vw);
+  }
+}

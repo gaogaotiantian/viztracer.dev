@@ -1,4 +1,5 @@
 // PLAN §17.1 E2E rows 1b, 2b, 3 (local /embed inspect). These depend on M4's /embed bridge.
+import { errors } from "@playwright/test";
 import { e2eTrace } from "./support/fixture";
 import { VIEWER_ORIGIN } from "./support/stack";
 import { expect, test } from "./support/test";
@@ -13,7 +14,7 @@ import {
 
 const TRACE = e2eTrace();
 
-// The subset of the Cache Storage API this spec evaluates inside the /embed frame (the DOM lib is not loaded here).
+// Only the Cache Storage surface used inside /embed; the test project does not load the DOM lib.
 declare const caches: {
   has(name: string): Promise<boolean>;
   open(name: string): Promise<{ keys(): Promise<unknown[]> }>;
@@ -21,13 +22,14 @@ declare const caches: {
 
 async function inspectLocally(page: import("@playwright/test").Page): Promise<void> {
   await dropTrace(page, TRACE);
-  await page.getByTestId("inspect-button").click();
   await expect(page.getByTestId("local-viewer-iframe")).toHaveAttribute("sandbox", VIEWER_SANDBOX);
 }
 
 test.describe("local zero-upload inspect (/embed)", () => {
-  test("header sign-in opens provider choices without leaving the local viewer", async ({ page }) => {
-    await inspectLocally(page);
+  test("header sign-in opens provider choices and mode tabs support the keyboard and remember the choice", async ({
+    page,
+  }) => {
+    await page.goto("/");
     const signIn = page.getByRole("button", { name: "Sign in", exact: true });
     await signIn.click();
     const dialog = page.getByRole("dialog", { name: "Sign in" });
@@ -37,7 +39,82 @@ test.describe("local zero-upload inspect (/embed)", () => {
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     await expect(signIn).toBeFocused();
-    await expect(page.getByTestId("local-viewer-iframe")).toBeVisible();
+    await page.getByTestId("mode-upload").focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByTestId("mode-view")).toBeFocused();
+    await expect(page.getByTestId("mode-view")).toHaveAttribute("aria-selected", "true");
+    await page.reload();
+    await expect(page.getByTestId("mode-view")).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("privacy is a dismissible popover and switching modes does not move the card", async ({ page }) => {
+    await page.goto("/");
+    const card = page.getByTestId("trace-card");
+    const uploadBox = await card.boundingBox();
+    const trigger = page.getByTestId("privacy-change");
+    await trigger.click();
+    const privacy = page.getByRole("dialog", { name: "Privacy", exact: true });
+    await expect(privacy).toBeVisible();
+    await page.getByTestId("strip-source").uncheck();
+    await expect(privacy).toContainText("Anyone with the link can read the source code.");
+    await page.keyboard.press("Escape");
+    await expect(privacy).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    await page.getByRole("heading", { level: 1 }).click();
+    await expect(privacy).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await page.getByTestId("mode-view").click();
+    expect(await card.boundingBox()).toEqual(uploadBox);
+    await page.getByTestId("mode-upload").click();
+    expect(await card.boundingBox()).toEqual(uploadBox);
+    await expect(card).toContainText("source code kept");
+  });
+
+  test("browser Back returns from local inspect to the View locally drop area", async ({ page }) => {
+    await inspectLocally(page);
+    const frame = await perfettoFrame(page);
+    await frame.waitForURL((url) => url.hash.includes("local_cache_key"));
+    let backs = 0;
+    await expect
+      .poll(
+        async () => {
+          if (await page.getByTestId("dropzone-input").count()) return true;
+          if (backs < 3) {
+            backs++;
+            // Iframe-only traversals have no top-page load event for Playwright to await.
+            await page.goBack({ waitUntil: "commit", timeout: 1_000 }).catch((error: unknown) => {
+              if (!(error instanceof errors.TimeoutError)) throw error;
+            });
+          }
+          return (await page.getByTestId("dropzone-input").count()) > 0;
+        },
+        { timeout: 15_000, intervals: [250] },
+      )
+      .toBe(true);
+    await expect(page.getByTestId("local-viewer-iframe")).toHaveCount(0);
+    await expect(page.getByTestId("mode-view")).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("the full-window viewer takes focus and hides the page behind it, and Back restores focus", async ({
+    page,
+  }) => {
+    await inspectLocally(page);
+    await expect(page.getByRole("button", { name: "Back", exact: true })).toBeFocused();
+    await expect(page.locator("header")).toHaveAttribute("inert", "");
+    await expect(page.locator("footer")).toHaveAttribute("inert", "");
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(page.getByTestId("dropzone-input")).toBeFocused();
+    await expect(page.locator("header")).not.toHaveAttribute("inert", "");
+  });
+
+  test("toolbar Back returns home after Perfetto has loaded", async ({ page }) => {
+    await inspectLocally(page);
+    const frame = await perfettoFrame(page);
+    await frame.waitForURL((url) => url.hash.includes("local_cache_key"));
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(page.getByTestId("dropzone-input")).toHaveCount(1);
+    await expect(page.getByTestId("local-viewer-iframe")).toHaveCount(0);
   });
 
   test("@smoke @m4 inspect locally renders Python source with zero uploads and zero external requests", async ({
@@ -47,8 +124,7 @@ test.describe("local zero-upload inspect (/embed)", () => {
     await inspectLocally(page);
     const frame = await perfettoFrame(page);
     expect(await clickPythonSlice(page, frame)).toMatch(SOURCE_PANEL);
-
-    expect(watch.appRequests.filter((req) => req.url.includes("/api/v1/uploads"))).toEqual([]);
+    expect(watch.appRequests.filter((request) => request.url.includes("/api/v1/uploads"))).toEqual([]);
     expect(watch.externalUrls()).toEqual([]);
   });
 
@@ -56,18 +132,35 @@ test.describe("local zero-upload inspect (/embed)", () => {
     await inspectLocally(page);
     const frame = await perfettoFrame(page);
     expect(await clickPythonSlice(page, frame)).toMatch(SOURCE_PANEL);
-
-    const embed = page.frames().find((f) => f.url().startsWith(`${VIEWER_ORIGIN}/embed`));
+    const embed = page.frames().find((candidate) => candidate.url().startsWith(`${VIEWER_ORIGIN}/embed`));
     if (!embed) throw new Error("the /embed frame is missing");
     const entries = await embed.evaluate(async () => {
       if (!(await caches.has("cached_traces"))) return 0;
-      const cache = await caches.open("cached_traces");
-      return (await cache.keys()).length;
+      return (await (await caches.open("cached_traces")).keys()).length;
     });
     expect(entries).toBe(0);
   });
 
-  test("an in-flight upload keeps background Back inert and preserves the delete token", async ({ page }) => {
+  test("an old anonymous trace offers the header sign-in dialog without uploading", async ({
+    page,
+    watch,
+  }) => {
+    await stubTurnstile(page);
+    await page.goto("/");
+    await page.getByTestId("dropzone-input").setInputFiles({
+      name: "old-trace.json",
+      mimeType: "application/json",
+      buffer: Buffer.from('{"traceEvents":[]}'),
+    });
+    await expect(page.getByTestId("upgrade-prompt")).toContainText("VizTracer ≥ 2.0.0");
+    await page.getByRole("button", { name: "Sign in to upload it privately as-is" }).click();
+    await expect(page.getByRole("dialog", { name: "Sign in", exact: true })).toBeVisible();
+    expect(watch.appRequests.filter((request) => request.url.includes("/api/v1/uploads"))).toEqual([]);
+  });
+
+  test("uploading from the local toolbar blocks navigation and preserves the one-time token", async ({
+    page,
+  }) => {
     let release = () => {};
     let markStarted = () => {};
     const gate = new Promise<void>((resolve) => {
@@ -83,21 +176,18 @@ test.describe("local zero-upload inspect (/embed)", () => {
     });
     await stubTurnstile(page);
     await inspectLocally(page);
-    const back = page.locator("button").filter({ hasText: /^Back$/ });
     await page.getByTestId("upload-button").click();
-    await expect(page.getByTestId("scrub-confirm")).toBeEnabled();
-    await page.getByTestId("scrub-confirm").click();
     try {
       await started;
-      await expect(page.getByText("Uploading", { exact: true })).toBeVisible();
-      await back.focus();
-      await expect(back).not.toBeFocused();
-      await page.keyboard.press("Enter");
-      const box = await back.boundingBox();
-      if (!box) throw new Error("Back button is missing");
-      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-      await expect(page.getByTestId("local-viewer-iframe")).toBeVisible();
-      await expect(page.getByTestId("scrub-modal")).toBeVisible();
+      await expect(page.getByTestId("upload-progress")).toContainText("Uploading");
+      await expect(page.getByTestId("mode-view")).toBeDisabled();
+      await expect(page.getByRole("button", { name: "Cancel", exact: true })).toHaveCount(0);
+      await page
+        .getByRole("navigation", { name: "Main", exact: true })
+        .getByRole("link", { name: "How it works" })
+        .click();
+      await expect(page).toHaveURL(/\/$/);
+      await expect(page.getByTestId("upload-progress")).toContainText("Uploading");
     } finally {
       release();
     }

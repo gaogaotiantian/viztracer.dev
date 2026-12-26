@@ -1,8 +1,11 @@
 import type { ReactNode } from "react";
-import { createBrowserRouter, Navigate, RouterProvider } from "react-router";
+import { createBrowserRouter, Navigate, Outlet, RouterProvider, useLocation } from "react-router";
 import { Layout } from "./components/Layout";
 import { SignInButtons } from "./components/SignInButtons";
+import { SiteBrand } from "./components/SiteBrand";
+import { CARD, PageTitle } from "./components/ui";
 import { SessionProvider, useSession } from "./lib/session";
+import { AboutPage } from "./pages/About";
 import { AdminPage } from "./pages/Admin";
 import { DashboardPage } from "./pages/Dashboard";
 import { HomePage } from "./pages/Home";
@@ -14,12 +17,23 @@ import { TraceViewPage } from "./pages/TraceView";
 
 function RequireUser({ children, admin = false }: { children: ReactNode; admin?: boolean }) {
   const { me, loading } = useSession();
+  const traceGate = useLocation().pathname.startsWith("/t/");
   if (loading) return <div className="p-6 text-sm text-slate-500">Loading…</div>;
   if (!me?.user) {
     return (
-      <div className="mx-auto max-w-md space-y-3 px-4 py-12">
-        <h1 className="text-xl font-semibold">Sign in required</h1>
-        <SignInButtons callbackURL={window.location.pathname} />
+      <div className="flex flex-1 items-center justify-center px-4 py-16">
+        <section className={`w-full max-w-md space-y-6 p-6 sm:p-8 ${CARD}`}>
+          <div className="space-y-2">
+            {traceGate && <SiteBrand className="mb-3" />}
+            <PageTitle className="">Sign in required</PageTitle>
+            <p className="text-sm leading-relaxed text-slate-600">
+              {traceGate
+                ? "Sign in to view this private trace."
+                : "Sign in to keep traces private and manage them from your dashboard."}
+            </p>
+          </div>
+          <SignInButtons callbackURL={window.location.pathname} />
+        </section>
       </div>
     );
   }
@@ -32,15 +46,7 @@ const router = createBrowserRouter([
     element: <Layout />,
     children: [
       { path: "/", element: <HomePage /> },
-      {
-        path: "/t/:id",
-        element: (
-          <RequireUser>
-            <TraceViewPage />
-          </RequireUser>
-        ),
-      },
-      { path: "/s/:token", element: <ShareViewPage /> },
+      { path: "/about", element: <AboutPage /> },
       {
         path: "/dashboard",
         element: (
@@ -67,6 +73,24 @@ const router = createBrowserRouter([
       },
       { path: "/legal/:page", element: <LegalPage /> },
       { path: "*", element: <NotFoundPage /> },
+    ],
+  },
+  {
+    element: (
+      <main className="flex min-h-dvh flex-col">
+        <Outlet />
+      </main>
+    ),
+    children: [
+      {
+        path: "/t/:id",
+        element: (
+          <RequireUser>
+            <TraceViewPage />
+          </RequireUser>
+        ),
+      },
+      { path: "/s/:token", element: <ShareViewPage /> },
     ],
   },
 ]);

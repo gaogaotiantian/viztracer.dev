@@ -1,9 +1,11 @@
 import { type TicketResponse, type TraceItem, WASM_WARN_COMPRESSED_BYTES } from "@vt/contracts";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router";
+import { RefreshIcon, TrashIcon } from "../components/icons";
 import { ShareModal } from "../components/ShareModal";
-import { Button, ErrorText, Modal } from "../components/ui";
+import { ActionButton, Button, ErrorText, Modal } from "../components/ui";
 import { ViewerIframe } from "../components/ViewerIframe";
+import { ViewerToolbar } from "../components/ViewerToolbar";
 import { WasmWarningBanner } from "../components/WasmWarningBanner";
 import { api, errorMessage } from "../lib/api";
 import { formatBytes, formatCountdown } from "../lib/format";
@@ -16,6 +18,7 @@ export function TraceViewPage() {
   const [trace, setTrace] = useState<TraceItem | null>(null);
   const [ticket, setTicket] = useState<TicketResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -34,11 +37,12 @@ export function TraceViewPage() {
   }, [load]);
 
   async function download() {
+    setDownloadError(false);
     try {
       const tk = await api.mintTicket(id);
       window.location.assign(tk.downloadUrl);
-    } catch (e) {
-      setError(errorMessage(e));
+    } catch {
+      setDownloadError(true);
     }
   }
 
@@ -51,31 +55,42 @@ export function TraceViewPage() {
   if (!trace || !ticket) return <div className="p-6 text-sm text-slate-500">Loading…</div>;
 
   return (
-    <div className="flex h-[calc(100vh-7rem)] flex-col">
-      <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 bg-white px-4 py-2 text-sm">
-        <strong className="truncate" data-testid="trace-title">
-          {trace.title}
-        </strong>
-        <span className="text-slate-500">
-          {formatBytes(trace.compressedBytes)} · {trace.visibility === "private" ? "private" : "link-shared"}{" "}
-          · expires {formatCountdown(trace.expiresAt)}
-        </span>
-        <div className="ml-auto flex gap-2">
-          <Button variant="secondary" onClick={() => void load()}>
-            Reload
-          </Button>
-          <Button variant="secondary" onClick={() => setSharing(true)} data-testid="share-button">
-            Share
-          </Button>
-          <Button variant="secondary" onClick={() => void download()}>
-            Download
-          </Button>
-          <Button variant="danger" onClick={() => setConfirmDelete(true)}>
-            Delete
+    <div className="flex h-dvh flex-col">
+      <ViewerToolbar
+        title={trace.title}
+        titleTestId="trace-title"
+        meta={`${formatBytes(trace.compressedBytes)} · ${trace.visibility === "private" ? "private" : "link-shared"} · expires ${formatCountdown(trace.expiresAt)}`}
+      >
+        <ActionButton
+          label="Reload"
+          icon={<RefreshIcon className="h-4 w-4" />}
+          collapse="lg"
+          className="max-sm:hidden"
+          onClick={() => void load()}
+        />
+        <Button variant="secondary" size="sm" onClick={() => void download()}>
+          Download
+        </Button>
+        <Button size="sm" onClick={() => setSharing(true)} data-testid="share-button">
+          Share
+        </Button>
+        <ActionButton
+          label="Delete"
+          variant="danger-outline"
+          icon={<TrashIcon className="h-4 w-4" />}
+          collapse="md"
+          onClick={() => setConfirmDelete(true)}
+        />
+      </ViewerToolbar>
+      <ErrorText>{error}</ErrorText>
+      {downloadError && (
+        <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm text-red-700" role="alert">
+          Couldn't download this trace.{" "}
+          <Button variant="secondary" size="sm" onClick={() => void download()}>
+            Retry download
           </Button>
         </div>
-      </div>
-      <ErrorText>{error}</ErrorText>
+      )}
       {trace.compressedBytes > WASM_WARN_COMPRESSED_BYTES && <WasmWarningBanner />}
       <div className="min-h-0 flex-1">
         <ViewerIframe viewUrl={ticket.viewUrl} title={trace.title} />

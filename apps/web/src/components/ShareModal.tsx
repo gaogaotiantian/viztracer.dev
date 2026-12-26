@@ -1,28 +1,33 @@
 import type { ApiClient, TraceItem } from "@vt/contracts";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { api as defaultApi, errorMessage } from "../lib/api";
-import { Button, CopyField, ErrorText, Modal, Notice } from "./ui";
+import { Button, CopyField, ErrorText, Modal, Notice, Segmented } from "./ui";
 
 /** Confirmation shown before a source-bearing trace becomes link-shared (PLAN §7.2). */
 export function SourceShareWarning({ onConfirm, onCancel }: { onConfirm(): void; onCancel(): void }) {
   return (
     <Modal title="This trace contains source code" onClose={onCancel} testId="source-share-warning">
-      <div className="space-y-3 text-sm">
-        <p>
-          This trace embeds Python source files. Anyone with the link will be able to read them in the
-          viewer's source panel. To share without source, re-upload with{" "}
-          <em>Strip embedded Python source code</em> enabled.
-        </p>
-        <div className="flex justify-end gap-2">
-          <Button variant="secondary" onClick={onCancel}>
-            Keep private
-          </Button>
-          <Button variant="danger" onClick={onConfirm} data-testid="confirm-share-source">
-            Share anyway
-          </Button>
-        </div>
-      </div>
+      <SourceShareWarningContent onConfirm={onConfirm} onCancel={onCancel} />
     </Modal>
+  );
+}
+
+function SourceShareWarningContent({ onConfirm, onCancel }: { onConfirm(): void; onCancel(): void }) {
+  return (
+    <div className="space-y-4 text-sm" data-testid="source-share-warning-content">
+      <p>
+        This trace embeds Python source files. Anyone with the link can read them. To share without source,
+        re-upload with “Strip source code” enabled.
+      </p>
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button autoFocus variant="secondary" onClick={onCancel}>
+          Keep private
+        </Button>
+        <Button onClick={onConfirm} data-testid="confirm-share-source">
+          Share anyway
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -83,59 +88,66 @@ export function ShareModal({
 }) {
   const vis = useVisibilityChange(client, onUpdated);
   const [rotateError, setRotateError] = useState<string | null>(null);
+  const visibilityRef = useRef<HTMLDivElement>(null);
+  const hadWarning = useRef(false);
+  useLayoutEffect(() => {
+    if (hadWarning.current && !vis.pendingWarning) {
+      visibilityRef.current?.querySelector<HTMLButtonElement>('[role="radio"][aria-checked="true"]')?.focus();
+    }
+    hadWarning.current = Boolean(vis.pendingWarning);
+  }, [vis.pendingWarning]);
   return (
-    <Modal title="Share" onClose={onClose} testId="share-modal">
-      <div className="space-y-4 text-sm">
-        <fieldset className="space-y-1">
-          <legend className="mb-1 font-medium">Who can view</legend>
-          <label className="flex items-center gap-2">
-            <input
-              type="radio"
-              name="visibility"
-              checked={trace.visibility === "private"}
+    <Modal
+      title={vis.pendingWarning ? "This trace contains source code" : "Share trace"}
+      onClose={vis.pendingWarning ? vis.cancel : onClose}
+      testId="share-modal"
+    >
+      {vis.pendingWarning ? (
+        <div data-testid="source-share-warning">
+          <SourceShareWarningContent onConfirm={vis.confirm} onCancel={vis.cancel} />
+        </div>
+      ) : (
+        <div className="space-y-4 text-sm">
+          <p className="break-words font-medium">{trace.title}</p>
+          <div className="space-y-2" ref={visibilityRef}>
+            <p className="font-medium">Who can view</p>
+            <Segmented
+              role="radio"
+              label="Who can view"
+              value={trace.visibility}
+              onChange={(value) => vis.request(trace, value)}
               disabled={vis.busy}
-              onChange={() => vis.request(trace, "private")}
-              data-testid="visibility-private"
+              options={[
+                { value: "private", label: "Only me", testId: "visibility-private" },
+                { value: "unlisted_link", label: "Anyone with the link", testId: "visibility-unlisted" },
+              ]}
             />
-            Only me (private)
-          </label>
-          <label className="flex items-center gap-2">
-            <input
-              type="radio"
-              name="visibility"
-              checked={trace.visibility === "unlisted_link"}
-              disabled={vis.busy}
-              onChange={() => vis.request(trace, "unlisted_link")}
-              data-testid="visibility-unlisted"
-            />
-            Anyone with the link
-          </label>
-        </fieldset>
-        {trace.shareUrl && (
-          <div className="space-y-2">
-            <CopyField label="Share link" value={trace.shareUrl} testId="share-url" />
-            <Button
-              variant="secondary"
-              onClick={async () => {
-                setRotateError(null);
-                try {
-                  const { shareUrl } = await client.rotateShare(trace.id);
-                  onUpdated({ ...trace, shareUrl });
-                } catch (e) {
-                  setRotateError(errorMessage(e));
-                }
-              }}
-            >
-              Rotate link (old link stops working)
-            </Button>
-            <Notice>
-              Rotating or making the trace private revokes the old link; open viewers expire within 5 minutes.
-            </Notice>
           </div>
-        )}
-        <ErrorText>{vis.error ?? rotateError}</ErrorText>
-      </div>
-      {vis.pendingWarning && <SourceShareWarning onConfirm={vis.confirm} onCancel={vis.cancel} />}
+          {trace.shareUrl && (
+            <div className="space-y-2">
+              <CopyField label="Share link" value={trace.shareUrl} testId="share-url" primary />
+              <Button
+                variant="secondary"
+                onClick={async () => {
+                  setRotateError(null);
+                  try {
+                    const { shareUrl } = await client.rotateShare(trace.id);
+                    onUpdated({ ...trace, shareUrl });
+                  } catch (e) {
+                    setRotateError(errorMessage(e));
+                  }
+                }}
+              >
+                Rotate link
+              </Button>
+              <Notice>
+                Rotating or making this trace private revokes the link. Open viewers expire within 5 minutes.
+              </Notice>
+            </div>
+          )}
+          <ErrorText>{vis.error ?? rotateError}</ErrorText>
+        </div>
+      )}
     </Modal>
   );
 }

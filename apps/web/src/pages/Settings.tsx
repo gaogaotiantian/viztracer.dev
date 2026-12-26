@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import { Button, ErrorText, Modal, PageTitle } from "../components/ui";
+import { Button, Card, ErrorText, FIELD, Modal, PageTitle, SectionTitle } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
 import { useSession } from "../lib/session";
 
@@ -11,38 +11,49 @@ export function SettingsPage() {
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  function closeDialog() {
+    setOpen(false);
+    setConfirm("");
+    setError(null);
+  }
   const user = me?.user;
   if (!user) return null;
   return (
-    <div className="mx-auto max-w-3xl space-y-6 px-4 py-6">
+    <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-6">
       <PageTitle>Settings</PageTitle>
-      <section className="flex items-center gap-4 rounded-lg bg-white p-4 ring-1 ring-slate-200">
+      <Card className="flex items-center gap-4">
         {user.image && (
-          <img src={user.image} alt="" className="h-12 w-12 rounded-full" referrerPolicy="no-referrer" />
+          <img
+            src={user.image}
+            alt=""
+            className="h-12 w-12 shrink-0 rounded-full"
+            referrerPolicy="no-referrer"
+          />
         )}
-        <div className="text-sm">
+        <div className="min-w-0 flex-1 text-sm [overflow-wrap:anywhere]">
           <div className="font-medium">{user.name}</div>
           <div className="text-slate-600">{user.email}</div>
           <div className="text-xs text-slate-500">
             Tier: {user.tier} · Status: {user.status}
           </div>
         </div>
-      </section>
-      <section className="space-y-2 rounded-lg bg-white p-4 ring-1 ring-red-200">
-        <h2 className="font-semibold text-red-800">Delete account</h2>
+      </Card>
+      <Card className="space-y-2 ring-red-200">
+        <SectionTitle>Delete account</SectionTitle>
         <p className="text-sm text-slate-600">
           Permanently deletes your account and all your traces. Shared links stop working immediately.
         </p>
-        <Button variant="danger" onClick={() => setOpen(true)} data-testid="delete-account">
-          Delete account…
+        <Button variant="danger-outline" onClick={() => setOpen(true)} data-testid="delete-account">
+          Delete account
         </Button>
-      </section>
+      </Card>
       {open && (
-        <Modal title="Delete your account?" onClose={() => setOpen(false)}>
+        <Modal title="Delete your account?" onClose={closeDialog} closeDisabled={busy}>
           <form
             className="space-y-3 text-sm"
             onSubmit={async (e) => {
               e.preventDefault();
+              if (confirm !== "delete" || busy) return;
               setBusy(true);
               setError(null);
               try {
@@ -62,12 +73,12 @@ export function SettingsPage() {
             <input
               value={confirm}
               onChange={(e) => setConfirm(e.currentTarget.value)}
-              className="w-full rounded-md border border-slate-300 px-2 py-1"
+              className={`w-full ${FIELD}`}
               aria-label="Type delete to confirm"
             />
             <ErrorText>{error}</ErrorText>
             <div className="flex justify-end gap-2">
-              <Button variant="secondary" onClick={() => setOpen(false)}>
+              <Button variant="secondary" disabled={busy} onClick={closeDialog}>
                 Cancel
               </Button>
               <Button type="submit" variant="danger" disabled={confirm !== "delete" || busy}>
