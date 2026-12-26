@@ -1,11 +1,14 @@
 // Lazy Cloudflare Turnstile loader (explicit rendering). The script is only injected when a widget is shown, so pages
 // without anonymous uploads / abuse reports make zero third-party requests.
 
+export type TurnstileAppearance = "always" | "execute" | "interaction-only";
+
 interface TurnstileApi {
   render(
     el: HTMLElement,
     opts: {
       sitekey: string;
+      appearance?: TurnstileAppearance;
       callback(token: string): void;
       "expired-callback"?(): void;
       "error-callback"?(): void;

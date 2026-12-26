@@ -1,12 +1,26 @@
 import type { ListTracesQueryInput, TraceItem } from "@vt/contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
+import { LinkIcon, PencilIcon, TrashIcon } from "../components/icons";
 import { QuotaMeter } from "../components/QuotaMeter";
 import { ShareModal, SourceShareWarning, useVisibilityChange } from "../components/ShareModal";
-import { Badge, Button, ErrorText, Modal, PageTitle } from "../components/ui";
+import {
+  ActionButton,
+  Badge,
+  Button,
+  CARD,
+  ErrorText,
+  FIELD,
+  FIELD_SM,
+  LinkButton,
+  Modal,
+  PageTitle,
+  textLink,
+} from "../components/ui";
 import { api, errorMessage } from "../lib/api";
 import { formatBytes, formatCountdown, formatDate } from "../lib/format";
 import { useSession } from "../lib/session";
+import { parseTags } from "../lib/upload";
 
 type Sort = NonNullable<ListTracesQueryInput["sort"]>;
 
@@ -19,7 +33,7 @@ export function DashboardPage() {
   const [items, setItems] = useState<TraceItem[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [sharing, setSharing] = useState<TraceItem | null>(null);
   const [deleting, setDeleting] = useState<TraceItem | null>(null);
   const generation = useRef(0);
@@ -73,97 +87,120 @@ export function DashboardPage() {
   const vis = useVisibilityChange(api, replace);
 
   if (!me) return null;
+  const filtered = Boolean(q.trim() || tag.trim() || visibility);
+  const empty = !loading && !error && !filtered && items.length === 0;
   return (
-    <div className="mx-auto max-w-6xl space-y-4 px-4 py-6">
-      <PageTitle>Your traces</PageTitle>
+    <div className="mx-auto w-full max-w-6xl space-y-4 px-4 py-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <PageTitle className="">Your traces</PageTitle>
+        {!empty && <LinkButton to="/">Upload</LinkButton>}
+      </div>
       <QuotaMeter me={me} />
-      <div className="flex flex-wrap gap-2 text-sm">
-        <input
-          placeholder="Search title or description"
-          value={q}
-          maxLength={100}
-          onChange={(e) => {
-            invalidate();
-            setQ(e.currentTarget.value);
-          }}
-          className="min-w-48 flex-1 rounded-md border border-slate-300 px-2 py-1"
-          aria-label="Search"
-        />
-        <input
-          placeholder="Tag"
-          value={tag}
-          maxLength={24}
-          onChange={(e) => {
-            invalidate();
-            setTag(e.currentTarget.value);
-          }}
-          className="w-32 rounded-md border border-slate-300 px-2 py-1"
-          aria-label="Tag"
-        />
-        <select
-          value={visibility}
-          onChange={(e) => {
-            invalidate();
-            setVisibility(e.currentTarget.value as typeof visibility);
-          }}
-          className="rounded-md border border-slate-300 px-2 py-1"
-          aria-label="Visibility"
-        >
-          <option value="">All</option>
-          <option value="private">Private</option>
-          <option value="unlisted_link">Link-shared</option>
-        </select>
-        <select
-          value={sort}
-          onChange={(e) => {
-            invalidate();
-            setSort(e.currentTarget.value as Sort);
-          }}
-          className="rounded-md border border-slate-300 px-2 py-1"
-          aria-label="Sort"
-        >
-          <option value="created_desc">Newest</option>
-          <option value="created_asc">Oldest</option>
-          <option value="size_desc">Largest</option>
-        </select>
-        <Link to="/" className="self-center text-teal-800 hover:underline">
-          + Upload
-        </Link>
-      </div>
+      {!empty && (
+        <div className="flex flex-wrap gap-2 text-sm">
+          <input
+            placeholder="Search title or description"
+            value={q}
+            maxLength={100}
+            onChange={(e) => {
+              invalidate();
+              setQ(e.currentTarget.value);
+            }}
+            className={`min-w-48 flex-1 ${FIELD_SM}`}
+            aria-label="Search"
+          />
+          <input
+            placeholder="Tag"
+            value={tag}
+            maxLength={24}
+            onChange={(e) => {
+              invalidate();
+              setTag(e.currentTarget.value);
+            }}
+            className={`w-32 ${FIELD_SM}`}
+            aria-label="Tag"
+          />
+          <label className="flex items-center gap-2">
+            Visibility
+            <select
+              value={visibility}
+              onChange={(e) => {
+                invalidate();
+                setVisibility(e.currentTarget.value as typeof visibility);
+              }}
+              className={FIELD_SM}
+              aria-label="Visibility"
+            >
+              <option value="">All</option>
+              <option value="private">Private</option>
+              <option value="unlisted_link">Link-shared</option>
+            </select>
+          </label>
+          <select
+            value={sort}
+            onChange={(e) => {
+              invalidate();
+              setSort(e.currentTarget.value as Sort);
+            }}
+            className={FIELD_SM}
+            aria-label="Sort"
+          >
+            <option value="created_desc">Newest</option>
+            <option value="created_asc">Oldest</option>
+            <option value="size_desc">Largest</option>
+          </select>
+        </div>
+      )}
       <ErrorText>{error ?? vis.error}</ErrorText>
-      <div className="overflow-x-auto rounded-lg bg-white ring-1 ring-slate-200">
-        <table className="w-full text-left text-sm" data-testid="trace-table">
-          <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-            <tr>
-              <th className="px-3 py-2">Title</th>
-              <th className="px-3 py-2">Size</th>
-              <th className="px-3 py-2">Visibility</th>
-              <th className="px-3 py-2">Expires</th>
-              <th className="px-3 py-2">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((t) => (
-              <TraceRow
-                key={t.id}
-                trace={t}
-                canExtend={me.limits.canExtendExpiry}
-                onUpdated={replace}
-                onVisibility={(v) => vis.request(t, v)}
-                onShare={() => setSharing(t)}
-                onDelete={() => setDeleting(t)}
-              />
-            ))}
-            {items.length === 0 && !loading && (
+      {empty ? (
+        <div className={`${CARD} space-y-3 px-3 py-10 text-center text-sm text-slate-500`}>
+          <p>No traces yet.</p>
+          <LinkButton to="/">Upload a trace</LinkButton>
+        </div>
+      ) : items.length === 0 && !loading && !error ? (
+        <div className={`${CARD} space-y-3 px-3 py-6 text-center text-sm text-slate-500`}>
+          <p>No traces match your filters.</p>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              invalidate();
+              setQ("");
+              setTag("");
+              setVisibility("");
+            }}
+          >
+            Clear filters
+          </Button>
+        </div>
+      ) : (
+        <div className={`${CARD} overflow-hidden`}>
+          {/* Below sm the table collapses into stacked cards: no sideways scrolling. */}
+          <table className="block w-full text-left text-sm sm:table" data-testid="trace-table">
+            <thead className="hidden bg-slate-50 text-xs uppercase text-slate-500 sm:table-header-group">
               <tr>
-                <td colSpan={5} className="px-3 py-6 text-center text-slate-500">
-                  No traces yet.
-                </td>
+                <th className="px-3 py-2">Title</th>
+                <th className="px-3 py-2">Size</th>
+                <th className="px-3 py-2">Visibility</th>
+                <th className="px-3 py-2">Expires</th>
+                <th className="px-3 py-2">Actions</th>
               </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody className="block sm:table-row-group">
+              {items.map((t) => (
+                <TraceRow
+                  key={t.id}
+                  trace={t}
+                  canExtend={me.limits.canExtendExpiry}
+                  onUpdated={replace}
+                  onVisibility={(v) => vis.request(t, v)}
+                  onShare={() => setSharing(t)}
+                  onDelete={() => setDeleting(t)}
+                />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       {cursor && (
         <Button variant="secondary" disabled={loading} onClick={() => void load(cursor)}>
           Load more
@@ -226,7 +263,6 @@ function TraceRow({
   onDelete(): void;
 }) {
   const [editing, setEditing] = useState(false);
-  const [title, setTitle] = useState(trace.title);
   const [error, setError] = useState<string | null>(null);
   async function patch(body: Parameters<typeof api.patchTrace>[1]) {
     setError(null);
@@ -237,88 +273,170 @@ function TraceRow({
     }
   }
   return (
-    <tr className="border-t border-slate-100 align-top">
-      <td className="px-3 py-2">
-        {editing ? (
-          <form
-            className="flex gap-1"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              await patch({ title: title.trim() });
-              setEditing(false);
-            }}
-          >
-            <input
-              value={title}
-              maxLength={120}
-              onChange={(e) => setTitle(e.currentTarget.value)}
-              className="rounded border border-slate-300 px-1"
-              aria-label="Title"
-            />
-            <Button type="submit" variant="secondary" disabled={!title.trim()}>
-              Save
-            </Button>
-          </form>
-        ) : (
-          <div>
-            <Link to={`/t/${trace.id}`} className="font-medium text-teal-800 hover:underline">
-              {trace.title}
-            </Link>
-            <button
-              type="button"
-              className="ml-2 text-xs text-slate-500 hover:underline"
-              onClick={() => setEditing(true)}
-            >
-              rename
-            </button>
-            <div className="mt-0.5 flex flex-wrap gap-1">
-              {trace.hasSourceCode && <Badge tone="warn">source</Badge>}
-              {trace.isScrubbed && <Badge tone="ok">scrubbed</Badge>}
-              {trace.tags.map((tg) => (
-                <Badge key={tg} tone="neutral">
-                  {tg}
-                </Badge>
-              ))}
-            </div>
-            <div className="text-xs text-slate-500">{formatDate(trace.createdAt)}</div>
+    <tr className="block space-y-1 border-t border-slate-100 px-3 py-3 first:border-t-0 sm:table-row sm:space-y-0 sm:px-0 sm:py-0">
+      <td className="block w-full min-w-0 sm:table-cell sm:px-3 sm:py-2">
+        <div className="[overflow-wrap:anywhere]">
+          <Link to={`/t/${trace.id}`} title={trace.title} className={`line-clamp-2 font-medium ${textLink}`}>
+            {trace.title}
+          </Link>
+          {trace.description && (
+            <p className="mt-1 line-clamp-2 max-w-md text-xs text-slate-600" title={trace.description}>
+              {trace.description}
+            </p>
+          )}
+          <div className="mt-1 flex flex-wrap gap-1">
+            {trace.hasSourceCode && <Badge tone="warn">source</Badge>}
+            {trace.isScrubbed && <Badge tone="ok">scrubbed</Badge>}
+            {trace.tags.map((tag) => (
+              <Badge key={tag} tone="neutral">
+                {tag}
+              </Badge>
+            ))}
           </div>
-        )}
-        {error && <div className="text-xs text-red-700">{error}</div>}
+          <div className="mt-0.5 text-xs text-slate-500">{formatDate(trace.createdAt)}</div>
+        </div>
+        {error && <div className="mt-1 break-words text-xs text-red-700">{error}</div>}
       </td>
-      <td className="px-3 py-2 whitespace-nowrap">{formatBytes(trace.compressedBytes)}</td>
-      <td className="px-3 py-2">
+      <td className="mr-3 inline-block whitespace-nowrap text-slate-600 sm:table-cell sm:px-3 sm:py-2 sm:text-inherit">
+        {formatBytes(trace.compressedBytes)}
+      </td>
+      <td className="mr-3 inline-block sm:table-cell sm:px-3 sm:py-2">
         <select
           value={trace.visibility}
           onChange={(e) => onVisibility(e.currentTarget.value as TraceItem["visibility"])}
-          className="rounded border border-slate-300 px-1 py-0.5"
+          className={FIELD_SM}
           aria-label="Visibility"
         >
           <option value="private">Private</option>
-          <option value="unlisted_link">Link</option>
+          <option value="unlisted_link">Link-shared</option>
         </select>
       </td>
-      <td className="px-3 py-2 whitespace-nowrap">
+      <td className="inline-flex items-center gap-1 whitespace-nowrap text-slate-600 sm:table-cell sm:px-3 sm:py-2 sm:text-inherit">
         {formatCountdown(trace.expiresAt)}
         {canExtend && (
-          <button
-            type="button"
-            className="ml-2 text-xs text-teal-800 hover:underline"
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ml-1"
             onClick={() => void patch({ extendExpiry: true })}
           >
-            extend
-          </button>
+            Extend
+          </Button>
         )}
       </td>
-      <td className="px-3 py-2">
-        <div className="flex gap-1">
-          <Button variant="secondary" onClick={onShare}>
-            Share
-          </Button>
-          <Button variant="ghost" onClick={onDelete}>
-            Delete
-          </Button>
+      <td className="block pt-1 sm:table-cell sm:px-3 sm:py-2 sm:pt-2">
+        <div className="flex gap-2 sm:flex-nowrap">
+          <ActionButton
+            label="Edit"
+            icon={<PencilIcon className="h-4 w-4" />}
+            collapse="mid"
+            onClick={() => setEditing(true)}
+          />
+          <ActionButton
+            label="Share"
+            icon={<LinkIcon className="h-4 w-4" />}
+            collapse="mid"
+            onClick={onShare}
+          />
+          <ActionButton
+            label="Delete"
+            variant="danger-outline"
+            icon={<TrashIcon className="h-4 w-4" />}
+            collapse="mid"
+            onClick={onDelete}
+          />
         </div>
+        {editing && <EditTraceModal trace={trace} onUpdated={onUpdated} onClose={() => setEditing(false)} />}
       </td>
     </tr>
+  );
+}
+
+function EditTraceModal({
+  trace,
+  onUpdated,
+  onClose,
+}: {
+  trace: TraceItem;
+  onUpdated(trace: TraceItem): void;
+  onClose(): void;
+}) {
+  const id = useId();
+  const [title, setTitle] = useState(trace.title);
+  const [description, setDescription] = useState(trace.description);
+  const [tags, setTags] = useState(trace.tags.join(", "));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <Modal title="Edit trace" testId="edit-trace-modal" closeDisabled={saving} onClose={onClose}>
+      <form
+        className="space-y-4"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          if (saving) return;
+          setSaving(true);
+          setError(null);
+          try {
+            const result = await api.patchTrace(trace.id, {
+              title: title.trim(),
+              description: description.trim(),
+              tags: parseTags(tags),
+            });
+            onUpdated(result.trace);
+            onClose();
+          } catch (error) {
+            setError(errorMessage(error));
+            setSaving(false);
+          }
+        }}
+      >
+        <div className="space-y-1">
+          <label htmlFor={`${id}-title`} className="text-sm font-medium">
+            Title
+          </label>
+          <input
+            id={`${id}-title`}
+            value={title}
+            onChange={(event) => setTitle(event.currentTarget.value)}
+            maxLength={120}
+            required
+            className={`w-full ${FIELD}`}
+          />
+        </div>
+        <div className="space-y-1">
+          <label htmlFor={`${id}-description`} className="text-sm font-medium">
+            Description
+          </label>
+          <textarea
+            id={`${id}-description`}
+            value={description}
+            onChange={(event) => setDescription(event.currentTarget.value)}
+            maxLength={500}
+            rows={3}
+            className={`w-full ${FIELD}`}
+          />
+        </div>
+        <div className="space-y-1">
+          <label htmlFor={`${id}-tags`} className="text-sm font-medium">
+            Tags (comma-separated)
+          </label>
+          <input
+            id={`${id}-tags`}
+            value={tags}
+            onChange={(event) => setTags(event.currentTarget.value)}
+            className={`w-full ${FIELD}`}
+          />
+        </div>
+        <ErrorText>{error}</ErrorText>
+        <div className="flex justify-end gap-3">
+          <Button variant="secondary" disabled={saving} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={saving || !title.trim()}>
+            {saving ? "Saving…" : "Save"}
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 }

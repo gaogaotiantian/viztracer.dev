@@ -68,3 +68,49 @@ it("ignores old search and pagination responses after filters change", async () 
   expect(view.container.textContent).not.toContain("stale page");
   expect(view.container.textContent).not.toContain("Load more");
 });
+
+it("edits title, description and comma-separated tags together", async () => {
+  const trace = traceItem();
+  vi.spyOn(api, "listTraces").mockResolvedValue({ items: [trace], nextCursor: null });
+  const patch = vi.spyOn(api, "patchTrace").mockResolvedValue({
+    trace: traceItem({
+      title: "Updated title",
+      description: "A useful description",
+      tags: ["python", "slow"],
+    }),
+  });
+  view = await render(
+    <SessionProvider initial={userMe}>
+      <DashboardPage />
+    </SessionProvider>,
+  );
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  });
+  const edit = Array.from(view.container.querySelectorAll("button")).find(
+    (button) => button.textContent === "Edit",
+  );
+  await click(edit ?? null);
+  const dialog = view.byTestId("edit-trace-modal");
+  const values = ["Updated title", "A useful description", "python, slow, python"];
+  const fields = dialog?.querySelectorAll("input, textarea") ?? [];
+  await act(async () => {
+    fields.forEach((field, index) => {
+      const prototype =
+        field.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+      setter?.call(field, values[index]);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  });
+  await act(async () => {
+    dialog?.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  expect(patch).toHaveBeenCalledWith(trace.id, {
+    title: "Updated title",
+    description: "A useful description",
+    tags: ["python", "slow"],
+  });
+  expect(view.byTestId("edit-trace-modal")).toBeNull();
+  expect(view.container.textContent).toContain("A useful description");
+});

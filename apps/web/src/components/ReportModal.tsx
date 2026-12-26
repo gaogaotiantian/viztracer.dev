@@ -2,7 +2,7 @@ import type { CreateReportRequestInput } from "@vt/contracts";
 import { useState } from "react";
 import { api, errorMessage } from "../lib/api";
 import { TurnstileWidget } from "./TurnstileWidget";
-import { Button, ErrorText, Modal } from "./ui";
+import { Button, ErrorText, FIELD, Modal } from "./ui";
 
 const REASONS: Array<{ id: CreateReportRequestInput["reason"]; label: string }> = [
   { id: "malware", label: "Malware" },
@@ -51,7 +51,7 @@ export function ReportModal({ shareToken, onClose }: { shareToken: string; onClo
             <select
               value={reason}
               onChange={(e) => setReason(e.currentTarget.value as CreateReportRequestInput["reason"])}
-              className="mt-1 block w-full rounded-md border border-slate-300 px-2 py-1"
+              className={`mt-1 block w-full ${FIELD}`}
             >
               {REASONS.map((r) => (
                 <option key={r.id} value={r.id}>
@@ -67,7 +67,7 @@ export function ReportModal({ shareToken, onClose }: { shareToken: string; onClo
               maxLength={1000}
               rows={3}
               onChange={(e) => setDetails(e.currentTarget.value)}
-              className="mt-1 block w-full rounded-md border border-slate-300 px-2 py-1"
+              className={`mt-1 block w-full ${FIELD}`}
             />
           </label>
           <TurnstileWidget onToken={setToken} />
@@ -76,7 +76,7 @@ export function ReportModal({ shareToken, onClose }: { shareToken: string; onClo
             <Button variant="secondary" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" variant="danger" disabled={!token || state === "sending"}>
+            <Button type="submit" disabled={!token || state === "sending"}>
               Send report
             </Button>
           </div>

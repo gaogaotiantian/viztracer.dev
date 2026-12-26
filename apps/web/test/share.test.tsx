@@ -59,7 +59,7 @@ describe("ShareModal", () => {
     expect(patches).toEqual([{ visibility: "unlisted_link" }]);
   });
 
-  it("Escape closes the nested warning without closing its parent", async () => {
+  it("Escape returns from the warning to the share dialog", async () => {
     const onClose = vi.fn();
     view = await render(
       <ShareModal
@@ -71,12 +71,17 @@ describe("ShareModal", () => {
     );
     await click(view.byTestId("visibility-unlisted"));
     await act(async () => {
-      view
-        ?.byTestId("source-share-warning")
-        ?.dispatchEvent(new Event("cancel", { bubbles: true, cancelable: true }));
+      view?.byTestId("share-modal")?.dispatchEvent(new Event("cancel", { bubbles: true, cancelable: true }));
     });
     expect(view.byTestId("source-share-warning")).toBeNull();
     expect(view.byTestId("share-modal")).not.toBeNull();
     expect(onClose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(view.byTestId("visibility-private"));
+    await click(view.byTestId("visibility-unlisted"));
+    const keepPrivate = Array.from(view.container.querySelectorAll("button")).find(
+      (button) => button.textContent === "Keep private",
+    );
+    await click(keepPrivate ?? null);
+    expect(document.activeElement).toBe(view.byTestId("visibility-private"));
   });
 });

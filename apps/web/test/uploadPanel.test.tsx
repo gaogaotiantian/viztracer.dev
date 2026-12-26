@@ -1,0 +1,281 @@
+import {
+  type ApiClient,
+  createApiClient,
+  type MeResponse,
+  type PrepareResult,
+  type UploadResponse,
+} from "@vt/contracts";
+import { act, useEffect, useState } from "react";
+import { Link } from "react-router";
+import { afterEach, expect, it, vi } from "vitest";
+import type { TurnstileWidgetProps } from "../src/components/TurnstileWidget";
+import { UploadPanel, type UploadPanelDeps } from "../src/components/UploadPanel";
+import { buildPrepareOptions, DEFAULT_PRIVACY_OPTIONS } from "../src/lib/prepare";
+import type { ScrubberClient } from "../src/lib/scrubberClient";
+import { anonMe, inspectResult, traceItem, userMe } from "./fixtures";
+import { click, flush, type Rendered, renderDataRouter } from "./render";
+
+let view: Rendered | null = null;
+let tokenSequence = 0;
+let updateToken: (token: string | null) => void = () => {};
+afterEach(() => {
+  view?.unmount();
+  view = null;
+  vi.restoreAllMocks();
+});
+const file = new File(['{"traceEvents":[]}'], "example.json");
+const prepared: PrepareResult = {
+  gzippedBlob: new Blob([new Uint8Array([0x1f, 0x8b])]),
+  compressedBytes: 2,
+  sha256Hex: "b".repeat(64),
+  hasSourceCode: false,
+  isScrubbed: true,
+  summary: {},
+};
+const result: UploadResponse = {
+  trace: traceItem({ title: "example" }),
+  viewUrl: "https://app.example/t/x",
+  shareUrl: "https://app.example/s/shared",
+  anonDeleteToken: "delete-once",
+};
+function Turnstile({ onToken }: TurnstileWidgetProps) {
+  useEffect(() => {
+    onToken(`test-token-${++tokenSequence}`);
+  }, [onToken]);
+  return null;
+}
+function ExpiringTurnstile({ onToken }: TurnstileWidgetProps) {
+  useEffect(() => {
+    updateToken = onToken;
+    onToken("initial-token");
+  }, [onToken]);
+  return null;
+}
+function fakes() {
+  const api = createApiClient({ baseUrl: "", fetch: async () => new Response(null, { status: 500 }) });
+  const upload = vi.fn<ApiClient["upload"]>().mockResolvedValue(result);
+  api.upload = upload;
+  const scrubber = {
+    inspect: vi.fn<ScrubberClient["inspect"]>(() => ({
+      promise: Promise.resolve(inspectResult()),
+      cancel() {},
+    })),
+    prepare: vi.fn<ScrubberClient["prepare"]>(() => ({ promise: Promise.resolve(prepared), cancel() {} })),
+  };
+  return { api, upload, scrubber };
+}
+function Harness({ me, deps }: { me: MeResponse; deps: UploadPanelDeps }) {
+  const [selected, setSelected] = useState<File | null>(file);
+  const [options, setOptions] = useState(DEFAULT_PRIVACY_OPTIONS);
+  return (
+    <UploadPanel
+      file={selected}
+      me={me}
+      options={options}
+      onOptionsChange={setOptions}
+      onFile={setSelected}
+      onReset={() => setSelected(null)}
+      onView={() => {}}
+      onSignIn={() => {}}
+      deps={deps}
+    />
+  );
+}
+function render(me: MeResponse, deps: UploadPanelDeps) {
+  return renderDataRouter([
+    {
+      path: "/",
+      element: (
+        <>
+          <Link to="/other" data-testid="navigate-away">
+            Other page
+          </Link>
+          <Harness me={me} deps={{ Turnstile, ...deps }} />
+        </>
+      ),
+    },
+    { path: "/other", element: <p>Other page</p> },
+    { path: "/t/:id", element: <p>Private trace viewer</p> },
+  ]);
+}
+function button(name: string) {
+  return (
+    Array.from(view?.container.querySelectorAll("button") ?? []).find(
+      (element) => element.textContent === name,
+    ) ?? null
+  );
+}
+
+it("builds scrub options from privacy choices and the detected path prefix", () => {
+  expect(buildPrepareOptions("scrub", true, true, "/home/alice/proj/")).toEqual({
+    scrub: true,
+    stripSourceCode: true,
+    anonymizePathPrefix: { from: "/home/alice/proj/", to: "<project>/" },
+  });
+  expect(buildPrepareOptions("scrub", false, true, null)).toEqual({ scrub: true, stripSourceCode: false });
+  expect(buildPrepareOptions("scrub", false, false, "/tmp/")).toEqual({
+    scrub: true,
+    stripSourceCode: false,
+  });
+  expect(buildPrepareOptions("unmodified", true, true, "/tmp/")).toEqual({ scrub: false });
+});
+
+it("blocks unsupported anonymous traces before preparation or upload", async () => {
+  const { api, upload, scrubber } = fakes();
+  scrubber.inspect.mockReturnValue({
+    promise: Promise.resolve(inspectResult({ scrubSupported: false, viztracerVersion: "1.1.1" })),
+    cancel() {},
+  });
+  view = await render(anonMe, { api, scrubber });
+  expect(view.byTestId("upgrade-prompt")?.textContent).toContain("VizTracer ≥ 2.0.0");
+  expect(view.byTestId("upgrade-prompt")?.textContent).toContain("pip install -U viztracer");
+  expect(scrubber.prepare).not.toHaveBeenCalled();
+  expect(upload).not.toHaveBeenCalled();
+  expect(button("Try again")).toBeNull();
+});
+
+it("does not offer retry when the compressed trace is too large", async () => {
+  const { api, upload, scrubber } = fakes();
+  scrubber.prepare.mockReturnValue({
+    promise: Promise.resolve({ ...prepared, compressedBytes: anonMe.limits.maxCompressedBytes + 1 }),
+    cancel() {},
+  });
+  view = await render(anonMe, { api, scrubber });
+  expect(view.container.textContent).toContain("exceeds your upload size limit");
+  expect(button("Try again")).toBeNull();
+  expect(upload).not.toHaveBeenCalled();
+});
+
+it("automatically uploads anonymously and preserves the share link and one-time delete token", async () => {
+  const { api, upload, scrubber } = fakes();
+  view = await render(anonMe, { api, scrubber });
+  expect(view.byTestId("upload-done")).not.toBeNull();
+  expect((view.byTestId("share-url") as HTMLInputElement).value).toBe(result.shareUrl);
+  expect((view.byTestId("delete-token") as HTMLInputElement).value).toBe("delete-once");
+  expect(upload.mock.calls[0]?.[0].meta).toMatchObject({ title: "example", description: "", tags: [] });
+  expect(scrubber.prepare.mock.calls[0]?.[1]).toEqual(
+    buildPrepareOptions("scrub", true, true, "/home/alice/proj/"),
+  );
+  expect(view.container.textContent).toContain("were replaced with <project>/");
+});
+
+it("automatically sends a signed-in upload to its private viewer", async () => {
+  const { api, upload, scrubber } = fakes();
+  const routed = await render(userMe, { api, scrubber });
+  view = routed;
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  });
+  expect(routed.router.state.location.pathname).toBe(`/t/${result.trace.id}`);
+  expect(upload.mock.calls[0]?.[0].turnstileToken).toBeUndefined();
+});
+
+it("lets a signed-in user recover from an old trace with a one-click unmodified upload", async () => {
+  const { api, scrubber } = fakes();
+  scrubber.inspect.mockReturnValue({
+    promise: Promise.resolve(inspectResult({ scrubSupported: false })),
+    cancel() {},
+  });
+  view = await render(userMe, { api, scrubber });
+  expect(scrubber.prepare).not.toHaveBeenCalled();
+  await click(button("Upload unmodified (private)"));
+  expect(scrubber.prepare.mock.calls[0]?.[1]).toEqual({ scrub: false });
+});
+
+it("cancels preparation and ignores its late result", async () => {
+  const { api, upload, scrubber } = fakes();
+  let finish: (value: PrepareResult) => void = () => {};
+  const pending = new Promise<PrepareResult>((resolve) => {
+    finish = resolve;
+  });
+  const cancel = vi.fn();
+  scrubber.prepare.mockReturnValue({ promise: pending, cancel });
+  view = await render(userMe, { api, scrubber });
+  await click(button("Cancel"));
+  expect(cancel).toHaveBeenCalledOnce();
+  await act(async () => {
+    finish(prepared);
+    await pending;
+  });
+  expect(upload).not.toHaveBeenCalled();
+  expect(view.byTestId("dropzone-input")).not.toBeNull();
+});
+
+it("blocks navigation and unloading during upload, then releases both after success", async () => {
+  const { api, upload, scrubber } = fakes();
+  let finish: (value: UploadResponse) => void = () => {};
+  const pending = new Promise<UploadResponse>((resolve) => {
+    finish = resolve;
+  });
+  upload.mockReturnValue(pending);
+  const routed = await render(anonMe, { api, scrubber });
+  view = routed;
+  expect(view.byTestId("upload-progress")?.textContent).toContain("Uploading");
+  expect(button("Cancel")).toBeNull();
+  await click(view.byTestId("navigate-away"));
+  expect(routed.router.state.location.pathname).toBe("/");
+  const during = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(during);
+  expect(during.defaultPrevented).toBe(true);
+  await act(async () => {
+    finish(result);
+    await pending;
+  });
+  expect(view.byTestId("delete-token")).not.toBeNull();
+  const after = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(after);
+  expect(after.defaultPrevented).toBe(false);
+  await click(view.byTestId("navigate-away"));
+  expect(routed.router.state.location.pathname).toBe("/other");
+});
+
+it("uses a fresh verification token after an upload failure", async () => {
+  const { api, upload, scrubber } = fakes();
+  upload.mockRejectedValueOnce(new Error("Network unavailable"));
+  view = await render(anonMe, { api, scrubber });
+  expect(view.container.textContent).toContain("Check your connection and try again.");
+  const afterError = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(afterError);
+  expect(afterError.defaultPrevented).toBe(false);
+  await click(button("Try again"));
+  await flush();
+  expect(view.byTestId("upload-done")).not.toBeNull();
+  const first = upload.mock.calls[0]?.[0].turnstileToken;
+  const second = upload.mock.calls[1]?.[0].turnstileToken;
+  expect(first).toMatch(/^test-token-/);
+  expect(second).toMatch(/^test-token-/);
+  expect(second).not.toBe(first);
+});
+
+it("waits for a current token if verification expires during preparation", async () => {
+  const { api, upload, scrubber } = fakes();
+  let finish: (value: PrepareResult) => void = () => {};
+  const pending = new Promise<PrepareResult>((resolve) => {
+    finish = resolve;
+  });
+  scrubber.prepare.mockReturnValue({ promise: pending, cancel() {} });
+  view = await render(anonMe, { api, scrubber, Turnstile: ExpiringTurnstile });
+  await act(async () => {
+    updateToken(null);
+    finish(prepared);
+    await pending;
+  });
+  expect(view.byTestId("upload-progress")?.textContent).toContain("Verifying…");
+  expect(upload).not.toHaveBeenCalled();
+  await act(async () => {
+    updateToken("current-token");
+  });
+  expect(view.byTestId("upload-done")).not.toBeNull();
+  expect(upload.mock.calls[0]?.[0].turnstileToken).toBe("current-token");
+});
+
+it("rejects a prepared trace over the compressed upload limit before calling the API", async () => {
+  const { api, upload, scrubber } = fakes();
+  scrubber.prepare.mockReturnValue({
+    promise: Promise.resolve({ ...prepared, compressedBytes: anonMe.limits.maxCompressedBytes + 1 }),
+    cancel() {},
+  });
+  view = await render(anonMe, { api, scrubber });
+  expect(view.container.textContent).toContain("exceeds your upload size limit");
+  expect(upload).not.toHaveBeenCalled();
+});

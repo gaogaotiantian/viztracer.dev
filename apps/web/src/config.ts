@@ -8,3 +8,4 @@ export const VIEWER_ORIGIN: string = (import.meta.env.VITE_VIEWER_ORIGIN || "htt
 export const TURNSTILE_SITE_KEY: string = import.meta.env.VITE_TURNSTILE_SITE_KEY;
 
 export const VIZTRACER_URL = "https://github.com/gaogaotiantian/viztracer";
+export const REPO_URL = "https://github.com/gaogaotiantian/viztracer.dev";

@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { UploadIcon } from "./icons";
 
 export function Dropzone({ onFile }: { onFile(file: File): void }) {
   const [over, setOver] = useState(false);
@@ -14,17 +15,20 @@ export function Dropzone({ onFile }: { onFile(file: File): void }) {
       onDrop={(e) => {
         e.preventDefault();
         setOver(false);
-        const f = e.dataTransfer.files[0];
-        if (f) onFile(f);
+        const file = e.dataTransfer.files[0];
+        if (file) onFile(file);
       }}
-      className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-12 text-center transition ${
-        over ? "border-teal-600 bg-teal-50" : "border-slate-300 bg-white hover:border-teal-500"
+      className={`group flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-8 text-center transition-colors focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-teal-600 sm:py-10 ${
+        over
+          ? "border-teal-600 bg-teal-50"
+          : "border-teal-700/25 bg-slate-50/40 hover:border-teal-600 hover:bg-teal-50/60"
       }`}
     >
-      <span className="text-lg font-medium">Drop a VizTracer trace here</span>
-      <span className="mt-1 text-sm text-slate-600">
-        <code>.json</code> or <code>.json.gz</code> — or click to choose a file
+      <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-teal-50 text-teal-700 transition-colors group-hover:bg-teal-100">
+        <UploadIcon className="h-6 w-6" />
       </span>
+      <span className="text-lg font-semibold text-slate-900">Drop a VizTracer trace here</span>
+      <span className="mt-2 text-sm text-slate-500">or click to browse · .json or .json.gz</span>
       <input
         id={id}
         type="file"
@@ -32,8 +36,8 @@ export function Dropzone({ onFile }: { onFile(file: File): void }) {
         className="sr-only"
         data-testid="dropzone-input"
         onChange={(e) => {
-          const f = e.currentTarget.files?.[0];
-          if (f) onFile(f);
+          const file = e.currentTarget.files?.[0];
+          if (file) onFile(file);
           e.currentTarget.value = "";
         }}
       />
