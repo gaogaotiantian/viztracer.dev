@@ -38,12 +38,15 @@ export function Layout() {
       >
         <div className="mx-auto flex min-h-14 max-w-7xl items-center gap-x-2 px-4 lg:gap-x-3 lg:px-6">
           <SiteBrand />
-          <span className="rounded-full bg-teal-50 px-2 py-0.5 text-xs font-semibold tracking-wide text-teal-800 ring-1 ring-inset ring-teal-700/15">
+          <span className="hidden min-[360px]:inline rounded-full bg-teal-50 px-2 py-0.5 text-xs font-semibold tracking-wide text-teal-800 ring-1 ring-inset ring-teal-700/15">
             Beta
           </span>
-          <nav aria-label="Main" className="ml-2 hidden items-center gap-1 sm:flex lg:ml-3">
+          <nav aria-label="Main" className="ml-2 hidden items-center gap-1 md:flex lg:ml-3">
             <NavLink to="/about" className={navCls}>
               How it works
+            </NavLink>
+            <NavLink to="/plans" className={navCls}>
+              Plans
             </NavLink>
             {user && (
               <NavLink to="/dashboard" className={navCls}>
@@ -69,7 +72,7 @@ export function Layout() {
             {user ? (
               <>
                 <AccountMenu user={user} onSignOut={() => void logOut()} />
-                <div className="hidden min-w-0 items-center gap-1 text-sm sm:flex">
+                <div className="hidden min-w-0 items-center gap-1 text-sm md:flex">
                   <NavLink
                     to="/settings"
                     className={(state) => `${navCls(state)} min-w-0`}
@@ -128,6 +131,7 @@ export function Layout() {
             className="flex flex-wrap gap-x-5 gap-y-2 [&_a:hover]:text-slate-900 [&_a]:transition-colors"
           >
             <Link to="/about">How it works</Link>
+            <Link to="/plans">Plans</Link>
             <Link to="/legal/terms">Terms</Link>
             <Link to="/legal/privacy">Privacy</Link>
             <Link to="/legal/aup">Acceptable Use</Link>

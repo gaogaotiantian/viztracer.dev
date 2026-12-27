@@ -47,7 +47,7 @@ export function AccountMenu({ user, onSignOut }: { user: User; onSignOut(): void
   }, [open, close]);
 
   return (
-    <div className="relative sm:hidden">
+    <div className="relative md:hidden">
       <button
         ref={button}
         type="button"
@@ -75,6 +75,9 @@ export function AccountMenu({ user, onSignOut }: { user: User; onSignOut(): void
             </Link>
             <Link to="/about" className={itemCls}>
               How it works
+            </Link>
+            <Link to="/plans" className={itemCls}>
+              Plans
             </Link>
             <Link to="/settings" className={itemCls}>
               Settings

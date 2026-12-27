@@ -1,11 +1,7 @@
-import { TIER_LIMITS } from "@vt/contracts";
+import { Link } from "react-router";
 import { CodeIcon, GitHubIcon, LinkIcon, ShieldIcon } from "../components/icons";
-import { CARD, LinkButton, PageTitle, textLink } from "../components/ui";
+import { LinkButton, PageTitle, textLink } from "../components/ui";
 import { REPO_URL } from "../config";
-import { formatBytes } from "../lib/format";
-
-const account = TIER_LIMITS.free;
-const anonymous = TIER_LIMITS.anonymous;
 
 export function AboutPage() {
   return (
@@ -28,38 +24,9 @@ export function AboutPage() {
           extra confirmation needed. Sign in to keep it private, or get a shareable link without an account.
           You can edit titles, descriptions and tags later from your dashboard.
         </p>
-        <div className={`grid overflow-hidden sm:grid-cols-2 ${CARD}`}>
-          <div className="space-y-3 border-b border-slate-200 p-6 sm:border-r sm:border-b-0">
-            <h3 className="font-semibold">Account</h3>
-            <ul className="space-y-2 text-sm leading-relaxed text-slate-600">
-              <li>Private by default</li>
-              <li>Dashboard · up to {account.maxStoredTraces} traces</li>
-              <li>Optional privacy scrubbing</li>
-              <li>
-                Traces up to {formatBytes(account.maxRawBytes)} uncompressed
-                <span className="block text-xs">
-                  {formatBytes(account.maxCompressedBytes)} compressed limit
-                </span>
-              </li>
-              <li>{account.retentionDays}-day retention</li>
-            </ul>
-          </div>
-          <div className="space-y-3 bg-slate-50/60 p-6">
-            <h3 className="font-semibold">Anonymous</h3>
-            <ul className="space-y-2 text-sm leading-relaxed text-slate-600">
-              <li>Link-shared: anyone with the link can view</li>
-              <li>No account needed</li>
-              <li>Privacy scrubbing required</li>
-              <li>
-                Traces up to {formatBytes(anonymous.maxRawBytes)} uncompressed
-                <span className="block text-xs">
-                  {formatBytes(anonymous.maxCompressedBytes)} compressed limit
-                </span>
-              </li>
-              <li>{anonymous.retentionDays}-day expiry</li>
-            </ul>
-          </div>
-        </div>
+        <Link to="/plans" className={`inline-block text-sm font-medium ${textLink}`}>
+          Compare plans and upload limits →
+        </Link>
       </section>
 
       <section className="space-y-3">
