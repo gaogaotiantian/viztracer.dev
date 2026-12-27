@@ -7,6 +7,7 @@ import * as auth from "../src/lib/auth";
 import { formatBytes } from "../src/lib/format";
 import { SessionProvider } from "../src/lib/session";
 import { AboutPage } from "../src/pages/About";
+import { PlansPage } from "../src/pages/Plans";
 import { anonMe, userMe } from "./fixtures";
 import { click, flush, type Rendered, render, renderDataRouter } from "./render";
 
@@ -80,20 +81,36 @@ it("preserves the sign-in callback and displays provider errors", async () => {
   expect(view.container.querySelector('[role="alert"]')?.textContent).toBe("Unable to sign in");
 });
 
-it("shows both contract-defined tiers on How it works without a session", async () => {
-  view = await render(<AboutPage />);
-  for (const [label, limits] of [
-    ["Account", TIER_LIMITS.free],
-    ["Anonymous", TIER_LIMITS.anonymous],
-  ] as const) {
-    const heading = Array.from(view.container.querySelectorAll("h3")).find(
-      (element) => element.textContent === label,
-    );
-    const column = heading?.parentElement;
-    expect(column?.textContent).toContain(`Traces up to ${formatBytes(limits.maxRawBytes)} uncompressed`);
-    expect(column?.textContent).toContain(`${limits.retentionDays}-day`);
-  }
-  expect(view.container.textContent).toContain(`up to ${TIER_LIMITS.free.maxStoredTraces} traces`);
+it("links from How it works to the public plan comparison and sign-in dialog", async () => {
+  view = await renderDataRouter([
+    {
+      element: (
+        <SessionProvider initial={anonMe}>
+          <Layout />
+        </SessionProvider>
+      ),
+      children: [
+        { path: "/", element: <AboutPage /> },
+        { path: "/plans", element: <PlansPage /> },
+      ],
+    },
+  ]);
   expect(view.container.textContent).toContain("VizTracer ≥ 2.0.0");
   expect(view.container.textContent).toContain("uploaded unmodified to a private account");
+  expect(view.container.textContent).not.toContain(formatBytes(TIER_LIMITS.free.maxRawBytes));
+  await click(view.container.querySelector('main a[href="/plans"]'));
+  for (const [label, limits] of [
+    ["Free account", TIER_LIMITS.free],
+    ["Anonymous", TIER_LIMITS.anonymous],
+  ] as const) {
+    const card = Array.from(view.container.querySelectorAll("section")).find(
+      (section) => section.querySelector("h2")?.textContent === label,
+    );
+    expect(card?.textContent).toContain(formatBytes(limits.maxRawBytes));
+    expect(card?.textContent).toContain(formatBytes(limits.maxCompressedBytes));
+    expect(card?.textContent).toContain(`${limits.retentionDays} days`);
+  }
+  expect(view.container.textContent).toContain(`Up to ${TIER_LIMITS.free.maxStoredTraces} traces`);
+  await click(view.container.querySelector('main button[aria-haspopup="dialog"]'));
+  expect(view.container.querySelector("dialog")).not.toBeNull();
 });

@@ -11,6 +11,7 @@ import { DashboardPage } from "./pages/Dashboard";
 import { HomePage } from "./pages/Home";
 import { LegalPage } from "./pages/Legal";
 import { NotFoundPage } from "./pages/NotFound";
+import { PlansPage } from "./pages/Plans";
 import { SettingsPage } from "./pages/Settings";
 import { ShareViewPage } from "./pages/ShareView";
 import { TraceViewPage } from "./pages/TraceView";
@@ -46,6 +47,7 @@ const router = createBrowserRouter([
     element: <Layout />,
     children: [
       { path: "/", element: <HomePage /> },
+      { path: "/plans", element: <PlansPage /> },
       { path: "/about", element: <AboutPage /> },
       {
         path: "/dashboard",
