@@ -1,5 +1,6 @@
-import type { CreateReportRequestInput } from "@vt/contracts";
+import { ApiClientError, type CreateReportRequestInput } from "@vt/contracts";
 import { useState } from "react";
+import { ABUSE_EMAIL } from "../config";
 import { api, errorMessage } from "../lib/api";
 import { TurnstileWidget } from "./TurnstileWidget";
 import { Button, ErrorText, FIELD, Modal } from "./ui";
@@ -40,7 +41,14 @@ export function ReportModal({ shareToken, onClose }: { shareToken: string; onClo
               await api.reportShare(shareToken, { reason, details: details.trim(), turnstileToken: token });
               setState("sent");
             } catch (err) {
-              setError(errorMessage(err));
+              let message = errorMessage(err);
+              if (err instanceof ApiClientError && err.code === "RATE_LIMITED") {
+                message =
+                  err.details && "scope" in err.details
+                    ? `You're sending reports too quickly. Please wait a minute and try again, or email ${ABUSE_EMAIL}.`
+                    : `You've sent too many reports in the last hour. Try again later, or email ${ABUSE_EMAIL}.`;
+              }
+              setError(message);
               setState("form");
               setToken(null);
             }

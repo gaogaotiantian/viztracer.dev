@@ -112,6 +112,7 @@ export function createModerationRepo(db: D1Database, opts: RepoOptions = {}): Mo
     return res.meta.changes === 1;
   }
 
+  // Quarantine moves `open` reports to `quarantined`; takedown and restore also resolve the `quarantined` ones.
   async function resolveReportsForTrace(i: {
     traceId: string;
     status: Exclude<ReportStatus, "open">;
@@ -119,7 +120,7 @@ export function createModerationRepo(db: D1Database, opts: RepoOptions = {}): Mo
     now: number;
   }): Promise<number> {
     const res = await q(
-      "UPDATE abuse_reports SET status = ?2, resolved_by = ?3, resolved_at = ?4 WHERE trace_id = ?1 AND status = 'open'",
+      "UPDATE abuse_reports SET status = ?2, resolved_by = ?3, resolved_at = ?4 WHERE trace_id = ?1 AND status IN ('open', 'quarantined') AND status <> ?2",
       i.traceId,
       i.status,
       i.resolvedBy,

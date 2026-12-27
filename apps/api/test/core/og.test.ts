@@ -1,11 +1,14 @@
 import { SEED_CREATED_AT, seedTrace } from "@vt/test-fixtures";
 import { describe, expect, it } from "vitest";
+import { APP_ORIGIN } from "../harness";
 import { db, makeCoreApp, traceId } from "./support";
 
 const INDEX = `<!doctype html><html><head><title>VizTracer</title>
 <meta name="description" content="generic desc">
 <meta property="og:title" content="VizTracer">
 <meta property="og:description" content="generic og desc">
+<meta property="og:image" content="/og-card.png">
+<meta name="twitter:image" content="/og-card.png">
 <meta name="twitter:title" content="VizTracer">
 <meta name="twitter:description" content="generic tw desc">
 </head><body><div id="root"></div></body></html>`;
@@ -35,6 +38,8 @@ describe("GET /s/:token", () => {
     expect(html).toContain('<meta property="og:title" content="&quot; script alert(1) /script xxx');
     expect(html).toContain("1.50 s · 12,345 events · VizTracer 2.0.1");
     expect(html).not.toContain("generic og desc");
+    expect(html).toContain(`<meta property="og:image" content="${APP_ORIGIN}/og-card.png">`);
+    expect(html).toContain(`<meta name="twitter:image" content="${APP_ORIGIN}/og-card.png">`);
     expect(html).toMatch(/<title>[^<]{1,140}<\/title>/);
     expect(html).toContain('<div id="root">');
     expect(res.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
@@ -61,7 +66,10 @@ describe("GET /s/:token", () => {
       const res = await t.request(`/s/${token}`, {}, assets);
       const html = await res.text();
       expect(res.status).toBe(200);
-      expect(html).toBe(INDEX);
+      expect(html).toContain(`<meta property="og:image" content="${APP_ORIGIN}/og-card.png">`);
+      expect(html).toContain(`<meta name="twitter:image" content="${APP_ORIGIN}/og-card.png">`);
+      expect(html).toContain('<meta property="og:title" content="VizTracer">');
+      expect(html).toContain('<meta property="og:description" content="generic og desc">');
       expect(html).not.toContain("SECRET-TITLE");
       expect(res.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
     }

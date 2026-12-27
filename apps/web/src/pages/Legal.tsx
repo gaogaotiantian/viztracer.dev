@@ -1,8 +1,7 @@
 import type { ReactNode } from "react";
 import { Navigate, useParams } from "react-router";
 import { PageTitle } from "../components/ui";
-
-const domain = () => window.location.hostname;
+import { ABUSE_EMAIL } from "../config";
 
 const PAGES: Record<string, { title: string; body: () => ReactNode }> = {
   terms: {
@@ -81,7 +80,7 @@ const PAGES: Record<string, { title: string; body: () => ReactNode }> = {
       <>
         <p>
           Report abusive or infringing content with the “Report abuse” button on any shared trace, or email{" "}
-          <strong>abuse@{domain()}</strong>. Include the share link and a description of the problem.
+          <strong>{ABUSE_EMAIL}</strong>. Include the share link and a description of the problem.
         </p>
         <p>
           For copyright notices under the DMCA, send the required elements (identification of the work, the

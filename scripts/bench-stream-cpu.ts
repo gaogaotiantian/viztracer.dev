@@ -8,7 +8,7 @@
 // What it does:
 //   1. Checksum encoding check: PUT a small trace with a WRONG X-Trace-Sha256 (expect 400 CHECKSUM_MISMATCH), then
 //      the right one (expect 201). Proves R2 accepts the `{ sha256 }` hex encoding on the real bucket.
-//   2. Throughput: PUT a deterministic ~N MiB gzip trace (expect 201), mint a view ticket, then GET /t/<ticket> from
+//   2. Throughput: PUT a deterministic ~N MiB gzip trace (expect 201), mint a view ticket, then GET /t/<ticket>/trace.json.gz from
 //      the viewer origin and time the full body. Reports wall time and bytes/s.
 //   3. CPU-ms is NOT visible from the client. The script prints the X-Request-Id to find the request in Workers Logs
 //      (or `wrangler tail`) and the exact steps to read the `cpuTime` field for the PUT and the GET.
@@ -47,7 +47,7 @@ Options:
 Output is one line per measurement plus a JSON summary on the last line.
 CPU-ms: find the request by X-Request-Id in Workers Logs (dashboard, Observability) or run
   pnpm --filter @vt/api exec wrangler tail --env staging --format json
-and read the "cpuTime" field (microseconds in Workers Logs) of the PUT /api/v1/uploads and GET /t/:ticket events.
+and read the "cpuTime" field (microseconds in Workers Logs) of the PUT /api/v1/uploads and GET /t/:ticket/trace.json.gz events.
 `;
 
 interface Options {
@@ -252,12 +252,12 @@ async function main(): Promise<void> {
   );
 
   const viewUrl = await mintViewUrl(opts, upload);
-  const ticketPath = new URL(viewUrl).hash.split("url=")[1] ?? "";
-  if (!ticketPath.startsWith("/t/")) throw new Error("view URL did not contain a /t/ ticket");
+  const ticketPath = new URLSearchParams(new URL(viewUrl).hash.split("?")[1] ?? "").get("url") ?? "";
+  if (!/^\/t\/[^/]+\/trace\.json\.gz$/.test(ticketPath)) throw new Error("invalid viewer trace path");
 
   const getStart = performance.now();
   const view = await fetch(`${opts.viewerOrigin}${ticketPath}`);
-  if (view.status !== 200) throw new Error(`GET /t/<ticket> failed: HTTP ${view.status}`);
+  if (view.status !== 200) throw new Error(`GET /t/<ticket>/trace.json.gz failed: HTTP ${view.status}`);
   let received = 0;
   const reader = view.body?.getReader();
   if (!reader) throw new Error("viewer response has no body");
@@ -273,7 +273,7 @@ async function main(): Promise<void> {
   }
   const getBytesPerSec = received / (getMs / 1000);
   console.log(
-    `GET /t/<ticket> ${opts.sizeMib} MiB -> 200 in ${getMs.toFixed(0)} ms (${Math.round(getBytesPerSec).toLocaleString("en-US")} bytes/s) ref=${viewRequestId}`,
+    `GET /t/<ticket>/trace.json.gz ${opts.sizeMib} MiB -> 200 in ${getMs.toFixed(0)} ms (${Math.round(getBytesPerSec).toLocaleString("en-US")} bytes/s) ref=${viewRequestId}`,
   );
 
   console.log(

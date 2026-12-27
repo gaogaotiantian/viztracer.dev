@@ -13,7 +13,7 @@ describe("logger redaction", () => {
         cookie: "__Host-vt_session=xyz",
         nested: { shareToken: "AAAAAAAAAAAAAAAAAAAAAA", deleteToken: "d", ok: 1 },
         path: "/s/AAAAAAAAAAAAAAAAAAAAAA?x=1",
-        msg: "GET /dl/v1.k1.eyJ4Ijox.mac123 and /t/v1.k1.p.m and /t/tr_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        msg: "GET /dl/v1.k1.eyJ4Ijox.mac123 and /t/v1.k1.p.m/trace.json.gz and /t/tr_01ARZ3NDEKTSV4RRFFQ69G5FAV",
         list: ["/s/tok123"],
       }),
     );
@@ -22,6 +22,8 @@ describe("logger redaction", () => {
     expect(out).not.toContain("eyJ4Ijox");
     expect(out).not.toContain("tok123");
     expect(out).toContain("/s/[redacted]");
+    expect(out).toContain("/t/[redacted]/trace.json.gz");
+    expect(out).not.toContain("v1.k1.p.m");
     expect(out).toContain('"ok":1');
     expect(out).toContain("/t/tr_01ARZ3NDEKTSV4RRFFQ69G5FAV");
   });

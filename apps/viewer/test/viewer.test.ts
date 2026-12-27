@@ -1,4 +1,5 @@
 import { env } from "cloudflare:test";
+import { buildViewUrl } from "@vt/contracts";
 import type { ViewerEnv } from "@vt/contracts/env";
 import { createTicketService } from "@vt/storage";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -84,7 +85,15 @@ beforeAll(async () => {
 
 describe("default headers", () => {
   it("applies the default CSP to 404, unknown, wrong-method and traversal-ish paths", async () => {
-    for (const path of ["/", "/nope", "/t/", "/t/a/b", "/perfetto/nope.txt", "/perfetto/trace_processor"]) {
+    for (const path of [
+      "/",
+      "/nope",
+      "/t/",
+      "/t/a",
+      "/t/a/b",
+      "/perfetto/nope.txt",
+      "/perfetto/trace_processor",
+    ]) {
       const res = await call(path);
       expect(res.status, path).toBe(404);
       expect(res.headers.get("Content-Security-Policy"), path).toBe(DEFAULT_CSP);
@@ -204,9 +213,24 @@ describe("conditional requests", () => {
   });
 });
 
-describe("GET /t/:ticket", () => {
+describe("GET /t/:ticket/trace.json.gz", () => {
+  it("uses a neutral filename in the Perfetto URL", async () => {
+    const signedTicket = await ticket("view");
+    const url = buildViewUrl("https://viewer.example.test", signedTicket);
+    const target = new URLSearchParams(new URL(url).hash.split("?")[1]).get("url") ?? "";
+    expect(target).toBe(`/t/${encodeURIComponent(signedTicket)}/trace.json.gz`);
+  });
+
+  it("streams a valid ticket at the neutral filename path and rejects the old path", async () => {
+    const signedTicket = encodeURIComponent(await ticket("view"));
+    const res = await call(`/t/${signedTicket}/trace.json.gz`);
+    expect(res.status).toBe(200);
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(GZ);
+    expect((await call(`/t/${signedTicket}`)).status).toBe(404);
+  });
+
   it("streams the gzip object with no-store and no Content-Encoding", async () => {
-    const res = await call(`/t/${encodeURIComponent(await ticket("view"))}`);
+    const res = await call(`/t/${encodeURIComponent(await ticket("view"))}/trace.json.gz`);
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Type")).toBe("application/gzip");
     expect(res.headers.get("Cache-Control")).toBe("private, no-store");
@@ -219,7 +243,7 @@ describe("GET /t/:ticket", () => {
 
   it("tracks trace_viewed with bytes + trace id and no actor", async () => {
     vi.mocked(analytics.writeDataPoint).mockClear();
-    await (await call(`/t/${encodeURIComponent(await ticket("view"))}`)).arrayBuffer();
+    await (await call(`/t/${encodeURIComponent(await ticket("view"))}/trace.json.gz`)).arrayBuffer();
     expect(analytics.writeDataPoint).toHaveBeenCalledWith({
       blobs: ["trace_viewed", "", TID, "", ""],
       doubles: [GZ.byteLength, 0],
@@ -229,7 +253,9 @@ describe("GET /t/:ticket", () => {
 
   it("HEAD works without tracking", async () => {
     vi.mocked(analytics.writeDataPoint).mockClear();
-    const res = await call(`/t/${encodeURIComponent(await ticket("view"))}`, { method: "HEAD" });
+    const res = await call(`/t/${encodeURIComponent(await ticket("view"))}/trace.json.gz`, {
+      method: "HEAD",
+    });
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Length")).toBe(String(GZ.byteLength));
     expect(analytics.writeDataPoint).not.toHaveBeenCalled();
@@ -245,7 +271,7 @@ describe("GET /t/:ticket", () => {
       "%E0%A4%A",
     ];
     for (const t of cases) {
-      const res = await call(`/t/${t.startsWith("%") ? t : encodeURIComponent(t)}`);
+      const res = await call(`/t/${t.startsWith("%") ? t : encodeURIComponent(t)}/trace.json.gz`);
       expect(res.status, t).toBe(403);
       expect(res.headers.get("Content-Security-Policy")).toBe(DEFAULT_CSP);
       expectDefaults(res);
@@ -259,7 +285,7 @@ describe("GET /t/:ticket", () => {
       act: "view",
       exp: Math.floor(Date.now() / 1000) + 60,
     });
-    const res = await call(`/t/${encodeURIComponent(t)}`);
+    const res = await call(`/t/${encodeURIComponent(t)}/trace.json.gz`);
     expect(res.status).toBe(404);
     expect(res.headers.get("Content-Security-Policy")).toBe(DEFAULT_CSP);
   });

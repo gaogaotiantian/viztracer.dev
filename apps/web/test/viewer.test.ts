@@ -15,7 +15,7 @@ describe("hosted viewer src", () => {
       ["visEnd", "20.5"],
       ["dur", "3"],
     ]);
-    const viewUrl = `${VIEWER}/perfetto/#!/?url=/t/v1.k1.abc.def`;
+    const viewUrl = `${VIEWER}/perfetto/#!/?url=/t/v1.k1.abc.def/trace.json.gz`;
     expect(hostedViewerSrc(viewUrl, VIEWER, "?visStart=1&ts=2")).toBe(`${viewUrl}&visStart=1&ts=2`);
     expect(() => hostedViewerSrc("https://evil.example/perfetto/#!/?url=/t/x", VIEWER, "")).toThrow();
   });

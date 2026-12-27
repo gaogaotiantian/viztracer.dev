@@ -188,10 +188,15 @@ export async function startStack(): Promise<Stack> {
 
     const origins = ["--var", `APP_ORIGIN:${APP_ORIGIN}`, "--var", `VIEWER_ORIGIN:${VIEWER_ORIGIN}`];
 
-    // 1. SPA build against the e2e viewer origin (the _headers CSP frame-src is generated from it).
+    // 1. SPA build against the e2e origins (used for the OG image and _headers CSP frame-src).
     await runToCompletion("pnpm", ["exec", "vite", "build", "--outDir", webOut, "--emptyOutDir"], {
       cwd: WEB_DIR,
-      env: { VITE_VIEWER_ORIGIN: VIEWER_ORIGIN, VITE_ALLOW_TEST_TURNSTILE: "1", VITE_TURNSTILE_SITE_KEY: "" },
+      env: {
+        VITE_APP_ORIGIN: APP_ORIGIN,
+        VITE_VIEWER_ORIGIN: VIEWER_ORIGIN,
+        VITE_ALLOW_TEST_TURNSTILE: "1",
+        VITE_TURNSTILE_SITE_KEY: "",
+      },
     });
     if (!existsSync(path.join(webOut, "index.html"))) throw new Error("SPA build produced no index.html");
 

@@ -150,6 +150,12 @@ describe("moderation", () => {
 describe("admin rollups and global usage", () => {
   it("counts users, traces by state, storage split and top users", async () => {
     const a = await seedUser(db, { quotaUsedBytes: 123_456_789, quotaTraceCount: 1, createdAt: NOW - 1000 });
+    const susp = await seedUser(db, {
+      status: "suspended",
+      quotaUsedBytes: 456,
+      quotaTraceCount: 2,
+      createdAt: NOW - 1000,
+    });
     await seedTrace(db, { ownerId: a, state: "active", compressedBytes: 7000 });
     await seedTrace(db, { state: "pending", compressedBytes: 300 });
     await seedTrace(db, { state: "quarantined", compressedBytes: 50 });
@@ -162,7 +168,13 @@ describe("admin rollups and global usage", () => {
     expect(r.traces.pendingPurge).toBeGreaterThanOrEqual(1);
     expect(r.storage.totalBytes).toBe(r.storage.anonBytes + r.storage.registeredBytes);
     expect(r.storage.registeredBytes).toBeGreaterThanOrEqual(7000);
-    expect(r.topUsers[0]).toMatchObject({ userId: a, usedBytes: 123_456_789, traceCount: 1 });
+    expect(r.topUsers[0]).toMatchObject({
+      userId: a,
+      usedBytes: 123_456_789,
+      traceCount: 1,
+      status: "active",
+    });
+    expect(r.topUsers.find((u) => u.userId === susp)).toMatchObject({ status: "suspended" });
     const g = await repos.traces.getGlobalUsage(DAY);
     expect(g.storageBytes).toBe(r.storage.totalBytes);
   });

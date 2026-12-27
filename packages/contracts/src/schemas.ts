@@ -229,6 +229,7 @@ export const AdminOverviewResponseSchema = z.object({
       email: z.string(),
       usedBytes: z.number().int(),
       traceCount: z.number().int(),
+      status: UserStatusSchema,
     }),
   ),
   analytics30d: z

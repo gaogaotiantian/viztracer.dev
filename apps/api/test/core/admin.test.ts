@@ -234,6 +234,48 @@ describe("quarantine / restore / takedown / dismiss / suspend", () => {
     expect((await audit("unsuspend_user", OWNER)).length).toBe(1);
   });
 
+  it("takedown of a quarantined trace resolves its quarantined reports to taken_down", async () => {
+    const id = await seedTrace(db(), { id: traceId(P, 9), ownerId: OWNER });
+    await put(`traces/${id}.json.gz`);
+    await repos.moderation.createReportIfUnderHourlyCap({
+      traceId: id,
+      reporterIpHash: "h9",
+      reason: "illegal",
+      details: "",
+      utcHour: utcHour(t.clock()),
+      maxPerHour: 5,
+      now: t.clock(),
+    });
+    expect((await post(`/api/v1/admin/quarantine/${id}`, { reason: "dmca evidence" })).status).toBe(200);
+    const [quarantined] = await rows<{ status: string }>(
+      "SELECT status FROM abuse_reports WHERE trace_id = ?",
+      id,
+    );
+    expect(quarantined?.status).toBe("quarantined");
+
+    expect((await post(`/api/v1/admin/takedown/${id}`, { reason: "confirmed illegal" })).status).toBe(200);
+    const reps = await rows<{ status: string }>("SELECT status FROM abuse_reports WHERE trace_id = ?", id);
+    expect(reps.map((r) => r.status)).toEqual(["taken_down"]);
+  });
+
+  it("restoring a quarantined trace dismisses its quarantined reports", async () => {
+    const id = await seedTrace(db(), { id: traceId(P, 10), ownerId: OWNER });
+    await put(`traces/${id}.json.gz`);
+    await repos.moderation.createReportIfUnderHourlyCap({
+      traceId: id,
+      reporterIpHash: "h10",
+      reason: "illegal",
+      details: "",
+      utcHour: utcHour(t.clock()),
+      maxPerHour: 5,
+      now: t.clock(),
+    });
+    expect((await post(`/api/v1/admin/quarantine/${id}`, { reason: "dmca evidence" })).status).toBe(200);
+    expect((await post(`/api/v1/admin/restore/${id}`)).status).toBe(200);
+    const reps = await rows<{ status: string }>("SELECT status FROM abuse_reports WHERE trace_id = ?", id);
+    expect(reps.map((r) => r.status)).toEqual(["dismissed"]);
+  });
+
   it("dismiss resolves one open report once; suspend revokes sessions and cannot target the admin", async () => {
     const id = await seedTrace(db(), { id: traceId(P, 5) });
     const rep = await repos.moderation.createReportIfUnderHourlyCap({
@@ -310,5 +352,9 @@ describe("guardrail + overview", () => {
     expect(body.storage.maxBytes).toBe(100 * 1024 ** 3);
     expect(body.guardrail.mode).toBe("auto");
     expect(body.users.total).toBeGreaterThan(0);
+    expect(body.topUsers.length).toBeGreaterThan(0);
+    for (const u of body.topUsers) {
+      expect(["active", "suspended", "deleting"]).toContain(u.status);
+    }
   });
 });

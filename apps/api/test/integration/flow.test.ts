@@ -25,10 +25,11 @@ describe("anonymous upload -> share -> ticket round trip (real app + real ticket
     expect(share.status).toBe(200);
     const body = PublicShareResponseSchema.parse(await share.json());
 
-    // viewUrl = https://viewer.app.test/perfetto/#!/?url=/t/<ticket>  (what the SPA hands to the viewer iframe)
+    // The SPA hands Perfetto a viewer URL with a neutral filename following the ticket.
     const viewParam = new URLSearchParams(new URL(body.viewUrl).hash.split("?")[1] ?? "").get("url") ?? "";
     expect(viewParam.startsWith("/t/")).toBe(true);
-    const viewTicket = viewParam.slice("/t/".length);
+    expect(viewParam.endsWith("/trace.json.gz")).toBe(true);
+    const viewTicket = viewParam.split("/")[2] ?? "";
     const downloadTicket = body.downloadUrl.split("/dl/")[1] ?? "";
 
     const view = await viewerTickets().verify(viewTicket, "view");

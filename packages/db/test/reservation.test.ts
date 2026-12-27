@@ -58,19 +58,23 @@ describe("registered reservation (PLAN §13.2A)", () => {
     await seedTrace(db, { ownerId: bytes, compressedBytes: 900 });
 
     const cases = [
-      [suspended, registeredInput(suspended), "ACCOUNT_SUSPENDED"],
-      [deleting, registeredInput(deleting), "ACCOUNT_DELETING"],
-      [full, registeredInput(full, { limits: withLimits({ maxStoredTraces: 3 }) }), "QUOTA_EXCEEDED"],
+      [suspended, registeredInput(suspended), { ok: false, code: "ACCOUNT_SUSPENDED" }],
+      [deleting, registeredInput(deleting), { ok: false, code: "ACCOUNT_DELETING" }],
+      [
+        full,
+        registeredInput(full, { limits: withLimits({ maxStoredTraces: 3, maxTotalBytes: 300 }) }),
+        { ok: false, code: "QUOTA_EXCEEDED", limit: "traces", used: 3, max: 3 },
+      ],
       [
         bytes,
         registeredInput(bytes, { compressedBytes: 200, limits: withLimits({ maxTotalBytes: 1000 }) }),
-        "QUOTA_EXCEEDED",
+        { ok: false, code: "QUOTA_EXCEEDED", limit: "storage", used: 900, max: 1000 },
       ],
-      [rate, registeredInput(rate), "RATE_LIMITED"],
+      [rate, registeredInput(rate), { ok: false, code: "RATE_LIMITED" }],
     ] as const;
-    for (const [uid, input, code] of cases) {
+    for (const [uid, input, result] of cases) {
       const before = await count("SELECT COUNT(*) AS c FROM traces WHERE owner_id = ?1", uid);
-      expect(await repos.traces.reservePendingRegistered(input)).toEqual({ ok: false, code });
+      expect(await repos.traces.reservePendingRegistered(input)).toEqual(result);
       expect(await count("SELECT COUNT(*) AS c FROM traces WHERE owner_id = ?1", uid)).toBe(before);
       expect(await repos.traces.findById(input.id)).toBeNull();
     }

@@ -136,7 +136,7 @@ async function handle(request: Request, env: ViewerEnv): Promise<Handled> {
     return notFound();
   }
 
-  const view = /^\/t\/([^/]+)$/.exec(pathname);
+  const view = /^\/t\/([^/]+)\/trace\.json\.gz$/.exec(pathname);
   if (view?.[1]) return ticketRoute(request, env, view[1], "view");
   const download = /^\/dl\/([^/]+)$/.exec(pathname);
   if (download?.[1]) return ticketRoute(request, env, download[1], "download");

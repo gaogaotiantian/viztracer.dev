@@ -1,25 +1,16 @@
-import type { PublicShareResponse } from "@vt/contracts";
+import type { ApiClient, PublicShareResponse } from "@vt/contracts";
 import { WASM_WARN_COMPRESSED_BYTES } from "@vt/contracts";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 import { FlagIcon, RefreshIcon, TrashIcon } from "../components/icons";
 import { ReportModal } from "../components/ReportModal";
-import { SiteBrand } from "../components/SiteBrand";
-import {
-  ActionButton,
-  Button,
-  ErrorText,
-  FIELD,
-  LinkButton,
-  Modal,
-  PageTitle,
-  textLink,
-} from "../components/ui";
+import { TraceUnavailable } from "../components/TraceUnavailable";
+import { ActionButton, Button, ErrorText, FIELD, Modal, textLink } from "../components/ui";
 import { ViewerIframe } from "../components/ViewerIframe";
 import { ViewerToolbar } from "../components/ViewerToolbar";
 import { WasmWarningBanner } from "../components/WasmWarningBanner";
 import { VIZTRACER_URL } from "../config";
-import { api, errorMessage } from "../lib/api";
+import { api, errorCodeOf, errorMessage } from "../lib/api";
 import { formatBytes, formatCountdown } from "../lib/format";
 
 export function ShareViewPage() {
@@ -63,17 +54,7 @@ export function ShareViewPage() {
       </div>
     );
   }
-  if (error && !share)
-    return (
-      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col items-center justify-center px-4 py-16 text-center">
-        <SiteBrand className="mb-6" />
-        <PageTitle className="">Trace unavailable</PageTitle>
-        <p className="mt-2 text-slate-600">{error}</p>
-        <LinkButton to="/" className="mt-6">
-          Back home
-        </LinkButton>
-      </div>
-    );
+  if (error && !share) return <TraceUnavailable error={error} backTo="/" backLabel="Back home" />;
   if (!share) return <div className="p-6 text-sm text-slate-500">Loading…</div>;
   const t = share.trace;
 
@@ -147,14 +128,16 @@ export function ShareViewPage() {
   );
 }
 
-function AnonDeleteModal({
+export function AnonDeleteModal({
   traceId,
   onClose,
   onDeleted,
+  client = api,
 }: {
   traceId: string;
   onClose(): void;
   onDeleted(): void;
+  client?: ApiClient;
 }) {
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -165,10 +148,14 @@ function AnonDeleteModal({
         onSubmit={async (e) => {
           e.preventDefault();
           try {
-            await api.deleteTrace(traceId, { deleteToken: value.trim() });
+            await client.deleteTrace(traceId, { deleteToken: value.trim() });
             onDeleted();
           } catch (err) {
-            setError(errorMessage(err));
+            setError(
+              errorCodeOf(err) === "NOT_FOUND"
+                ? "That delete token doesn't match this trace, or the trace was already deleted."
+                : errorMessage(err),
+            );
           }
         }}
       >

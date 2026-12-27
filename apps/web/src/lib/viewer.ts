@@ -18,7 +18,7 @@ export function forwardedParams(search: string): Array<[string, string]> {
 }
 
 /**
- * `viewUrl` is `${VIEWER_ORIGIN}/perfetto/#!/?url=/t/<ticket>`; allowlisted params are appended to the hash query
+ * `viewUrl` is `${VIEWER_ORIGIN}/perfetto/#!/?url=/t/<ticket>/trace.json.gz`; allowlisted params are appended to the hash query
  * (Perfetto parses route args from the fragment). Anything that isn't the expected viewer URL is rejected.
  */
 export function hostedViewerSrc(viewUrl: string, viewerOrigin: string, search: string): string {

@@ -238,19 +238,38 @@ export function UploadPanel({
           const rawLimitExceeded =
             (error instanceof ScrubberClientError || error instanceof ApiClientError) &&
             error.code === "DECOMPRESSION_LIMIT_EXCEEDED";
-          const signIn = isAnonymous && rawLimitExceeded;
-          const message = errorMessage(error);
+          const rateLimited = error instanceof ApiClientError && error.code === "RATE_LIMITED";
+          const shortTermLimit = rateLimited && error.details !== undefined && "scope" in error.details;
+          const dailyLimit = rateLimited && !shortTermLimit;
+          const signIn = isAnonymous && (rawLimitExceeded || dailyLimit);
           const network =
             error instanceof TypeError || (error instanceof Error && /network|fetch/i.test(error.message));
-          setStage({
-            kind: "error",
-            message: network
-              ? "Check your connection and try again."
-              : `${message}${signIn ? ` ${signInMessage}` : ""}`,
-            unsupported: false,
-            retryable,
-            signIn,
-          });
+          let message = errorMessage(error);
+          if (shortTermLimit) {
+            message = "Too many uploads in a short time. Please wait a minute and try again.";
+          } else if (dailyLimit) {
+            message = isAnonymous
+              ? `Anonymous uploads are limited to ${me.limits.maxUploadsPerDay} per day. Sign in for free to upload up to ${TIER_LIMITS.free.maxUploadsPerDay} traces a day.`
+              : `You've used your ${me.limits.maxUploadsPerDay} uploads for today (resets at 00:00 UTC).`;
+          } else if (error instanceof ApiClientError && error.code === "QUOTA_EXCEEDED") {
+            const details = error.details;
+            const used = details?.used;
+            const max = details?.max;
+            message = "You've reached a trace or storage limit. Delete some traces to upload more.";
+            if (typeof used === "number" && typeof max === "number") {
+              if (details?.limit === "traces") {
+                const tier = me.user ? `the ${me.user.tier} tier` : "your tier";
+                message = `You can keep up to ${max} traces on ${tier} (${used} / ${max} used). Delete some traces to upload more.`;
+              } else if (details?.limit === "storage") {
+                message = `Storage limit reached (${formatBytes(used)} of ${formatBytes(max)} used). Delete some traces to upload more.`;
+              }
+            }
+          } else if (network) {
+            message = "Check your connection and try again.";
+          } else if (signIn) {
+            message = `${message} ${signInMessage}`;
+          }
+          setStage({ kind: "error", message, unsupported: false, retryable, signIn });
         }
       } finally {
         if (operationRef.current === operation) {

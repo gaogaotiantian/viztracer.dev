@@ -50,6 +50,15 @@ it("shows privacy switches in a dismissible popover and returns focus to its tri
   expect(trigger?.getAttribute("aria-expanded")).toBe("false");
 });
 
+it("shows not scrubbed when both privacy switches are off", async () => {
+  view = await render(<PrivacyHarness />);
+  await click(view.byTestId("privacy-change"));
+  await click(view.byTestId("strip-source"));
+  await click(view.byTestId("anonymize-paths"));
+  expect(view.container.textContent).toContain("Not scrubbed · source code kept · paths kept");
+  expect(view.container.textContent).not.toContain("Scrubbed ·");
+});
+
 it("hides the scrubbing switches in unmodified mode and keeps their values", async () => {
   view = await render(<PrivacyHarness anonymous={false} />);
   await click(view.byTestId("privacy-change"));

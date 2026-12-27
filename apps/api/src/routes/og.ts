@@ -5,8 +5,8 @@ import { appSecurityHeaders } from "../middleware/security";
 import type { CoreEnv } from "./core-util";
 
 /**
- * `GET /s/:shareToken` (PLAN §7.4, run_worker_first). Serves the SPA `index.html` and, for an active `unlisted_link`
- * trace, rewrites ONLY these existing tags in the static HTML (M7's `apps/web/index.html` must contain them):
+ * `GET /s/:shareToken` (PLAN §7.4, run_worker_first). Serves the SPA `index.html` and rewrites existing image tags
+ * to an absolute app URL. For an active `unlisted_link` trace, it also rewrites these existing text tags:
  *
  *   <title>…</title>
  *   <meta name="description" content="…">
@@ -24,6 +24,8 @@ export const OG_SELECTORS = {
   description: 'meta[name="description"]',
   ogTitle: 'meta[property="og:title"]',
   ogDescription: 'meta[property="og:description"]',
+  ogImage: 'meta[property="og:image"]',
+  twitterImage: 'meta[name="twitter:image"], meta[property="twitter:image"]',
   twitterTitle: 'meta[name="twitter:title"], meta[property="twitter:title"]',
   twitterDescription: 'meta[name="twitter:description"], meta[property="twitter:description"]',
 } as const;
@@ -83,26 +85,32 @@ export function createOgRoutes(): Hono<CoreEnv> {
     const asset = await fetchIndexHtml(c.env.ASSETS, c.req.url);
 
     let res = new Response(asset.body, { status: asset.ok ? 200 : asset.status });
-    if (rec && asset.ok) {
-      const title = cleanText(rec.title, MAX_TITLE) || "VizTracer trace";
-      const desc = ogDescription(rec.summary);
+    if (asset.ok) {
       const setContent = (value: string) => ({
         element(el: Element) {
           el.setAttribute("content", value);
         },
       });
-      res = new HTMLRewriter()
-        .on(OG_SELECTORS.title, {
-          element(el) {
-            el.setInnerContent(`${title} · VizTracer`, { html: false });
-          },
-        })
-        .on(OG_SELECTORS.description, setContent(desc))
-        .on(OG_SELECTORS.ogTitle, setContent(title))
-        .on(OG_SELECTORS.ogDescription, setContent(desc))
-        .on(OG_SELECTORS.twitterTitle, setContent(title))
-        .on(OG_SELECTORS.twitterDescription, setContent(desc))
-        .transform(res);
+      const image = new URL("/og-card.png", c.env.APP_ORIGIN).href;
+      const rewriter = new HTMLRewriter()
+        .on(OG_SELECTORS.ogImage, setContent(image))
+        .on(OG_SELECTORS.twitterImage, setContent(image));
+      if (rec) {
+        const title = cleanText(rec.title, MAX_TITLE) || "VizTracer trace";
+        const desc = ogDescription(rec.summary);
+        rewriter
+          .on(OG_SELECTORS.title, {
+            element(el) {
+              el.setInnerContent(`${title} · VizTracer`, { html: false });
+            },
+          })
+          .on(OG_SELECTORS.description, setContent(desc))
+          .on(OG_SELECTORS.ogTitle, setContent(title))
+          .on(OG_SELECTORS.ogDescription, setContent(desc))
+          .on(OG_SELECTORS.twitterTitle, setContent(title))
+          .on(OG_SELECTORS.twitterDescription, setContent(desc));
+      }
+      res = rewriter.transform(res);
     }
 
     const headers = new Headers(res.headers);

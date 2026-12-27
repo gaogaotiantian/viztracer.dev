@@ -190,7 +190,9 @@ function getTicketPath(viewUrl) {
   const queryIndex = url.hash.indexOf("?");
   if (queryIndex < 0) throw new Error("share response viewUrl has no Perfetto URL fragment");
   const target = new URLSearchParams(url.hash.slice(queryIndex + 1)).get("url");
-  if (!target?.startsWith("/t/")) throw new Error("share response viewUrl has no /t/:ticket target");
+  if (!target || !/^\/t\/[^/]+\/trace\.json\.gz$/.test(target)) {
+    throw new Error("share response viewUrl has no viewer trace target");
+  }
   return target;
 }
 
@@ -272,7 +274,7 @@ async function main() {
       !unknownViewerPath.headers.has("Set-Cookie"),
     `HTTP ${unknownViewerPath.status}`,
   );
-  const invalidTicket = await fetch(`${VIEWER_ORIGIN}/t/not-a-valid-ticket`);
+  const invalidTicket = await fetch(`${VIEWER_ORIGIN}/t/not-a-valid-ticket/trace.json.gz`);
   check(
     "invalid viewer ticket is denied with default CSP",
     invalidTicket.status === 403 &&
@@ -333,7 +335,7 @@ async function main() {
   const rawTrace = await fetch(`${VIEWER_ORIGIN}${ticketPath}`);
   const rawBytes = Buffer.from(await rawTrace.arrayBuffer());
   check(
-    "viewer /t/:ticket streams gzip without Content-Encoding",
+    "viewer /t/:ticket/trace.json.gz streams gzip without Content-Encoding",
     rawTrace.status === 200 && rawTrace.headers.get("Content-Encoding") === null,
     `HTTP ${rawTrace.status}; Content-Encoding=${rawTrace.headers.get("Content-Encoding") ?? "<absent>"}`,
   );
@@ -430,7 +432,7 @@ async function main() {
   );
 
   console.log(
-    `PASS vertical slice: upload → D1/R2 → share ticket → /t/:ticket → Perfetto source panel (${((Date.now() - STARTED_AT) / 1000).toFixed(1)} s)`,
+    `PASS vertical slice: upload → D1/R2 → share ticket → /t/:ticket/trace.json.gz → Perfetto source panel (${((Date.now() - STARTED_AT) / 1000).toFixed(1)} s)`,
   );
 }
 

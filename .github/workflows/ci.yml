@@ -147,9 +147,10 @@ jobs:
           test -n "$VITE_VIEWER_ORIGIN" || { echo "vars.STAGING_VIEWER_ORIGIN is required"; exit 1; }
           test -n "$STAGING_APP_ORIGIN" || { echo "vars.STAGING_APP_ORIGIN is required"; exit 1; }
 
-      # The viewer origin is baked into dist/_headers (CSP frame-src) at build time, so build per environment.
+      # Origins are baked into dist/_headers and index.html at build time, so build per environment.
       - name: Build SPA for staging
         env:
+          VITE_APP_ORIGIN: ${{ vars.STAGING_APP_ORIGIN }}
           VITE_VIEWER_ORIGIN: ${{ vars.STAGING_VIEWER_ORIGIN }}
           VITE_TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY_STAGING }}
           VITE_ALLOW_TEST_TURNSTILE: "0"

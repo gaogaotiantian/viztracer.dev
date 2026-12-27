@@ -1,13 +1,16 @@
-import type { AbuseReportView, AdminOverviewResponse } from "@vt/contracts";
+import { type AbuseReportView, type AdminOverviewResponse, ApiClientError } from "@vt/contracts";
 import { act } from "react";
+import { Navigate } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { CopyField } from "../src/components/ui";
 import { api } from "../src/lib/api";
 import { SessionProvider } from "../src/lib/session";
 import { AdminPage } from "../src/pages/Admin";
 import { SettingsPage } from "../src/pages/Settings";
-import { userMe } from "./fixtures";
-import { click, type Rendered, render } from "./render";
+import { ShareViewPage } from "../src/pages/ShareView";
+import { TraceViewPage } from "../src/pages/TraceView";
+import { adminMe, traceItem, userMe } from "./fixtures";
+import { click, type Rendered, render, renderDataRouter } from "./render";
 
 let view: Rendered | null = null;
 afterEach(() => {
@@ -15,6 +18,64 @@ afterEach(() => {
   view = null;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it.each(["metadata", "ticket"])("shows a way back when trace %s is not found", async (failedRequest) => {
+  const notFound = new ApiClientError({ status: 404, code: "NOT_FOUND", message: "Trace not found" });
+  const getTrace = vi.spyOn(api, "getTrace");
+  const mintTicket = vi.spyOn(api, "mintTicket");
+  if (failedRequest === "metadata") getTrace.mockRejectedValue(notFound);
+  else getTrace.mockResolvedValue({ trace: traceItem(), viewCount: null });
+  if (failedRequest === "ticket") mintTicket.mockRejectedValue(notFound);
+  else
+    mintTicket.mockResolvedValue({
+      viewUrl: "https://viewer.example/t",
+      downloadUrl: "https://viewer.example/dl",
+      expiresAt: 1,
+    });
+
+  view = await renderDataRouter([
+    { path: "/", element: <Navigate to="/t/missing" replace /> },
+    {
+      path: "/t/:id",
+      element: (
+        <SessionProvider initial={userMe}>
+          <TraceViewPage />
+        </SessionProvider>
+      ),
+    },
+    { path: "/dashboard", element: <p>Dashboard</p> },
+  ]);
+
+  expect(getTrace).toHaveBeenCalledWith("missing");
+  expect(mintTicket).toHaveBeenCalledWith("missing");
+  expect(view.container.querySelector("h1")?.textContent).toBe("Trace unavailable");
+  expect(view.container.querySelector('a[href="/"]')?.textContent).toContain("viztracer.dev");
+  expect(view.container.textContent).toContain(
+    "Not found — it may have expired, been deleted, or the link was revoked.",
+  );
+  const back = view.container.querySelector('a[href="/dashboard"]');
+  expect(back?.textContent).toBe("Back to dashboard");
+  await click(back);
+  expect(view.container.textContent).toContain("Dashboard");
+});
+
+it("keeps the unavailable shared trace state and home link", async () => {
+  const getShare = vi
+    .spyOn(api, "getShare")
+    .mockRejectedValue(new ApiClientError({ status: 404, code: "NOT_FOUND", message: "Trace not found" }));
+  view = await renderDataRouter([
+    { path: "/", element: <Navigate to="/s/missing" replace /> },
+    { path: "/s/:token", element: <ShareViewPage /> },
+  ]);
+
+  expect(getShare).toHaveBeenCalledWith("missing");
+  expect(view.container.querySelector("h1")?.textContent).toBe("Trace unavailable");
+  expect(view.container.textContent).toContain(
+    "Not found — it may have expired, been deleted, or the link was revoked.",
+  );
+  const homeLinks = Array.from(view.container.querySelectorAll('a[href="/"]'));
+  expect(homeLinks.map((link) => link.textContent?.trim())).toEqual(["viztracer.dev", "Back home"]);
 });
 
 it("resets account deletion confirmation and error after closing", async () => {
@@ -93,7 +154,11 @@ it("offers moderation actions only for eligible trace states and owners", async 
       { ...base, id: "resolved", traceState: null, status: "dismissed" },
     ],
   });
-  view = await render(<AdminPage />);
+  view = await render(
+    <SessionProvider initial={userMe}>
+      <AdminPage />
+    </SessionProvider>,
+  );
   const rows = Array.from(view.container.querySelectorAll('[data-testid="abuse-report"]'));
   expect(rows.map((row) => Array.from(row.querySelectorAll("button")).map((b) => b.textContent))).toEqual([
     ["Quarantine", "Takedown", "Dismiss"],
@@ -102,4 +167,44 @@ it("offers moderation actions only for eligible trace states and owners", async 
     ["Dismiss"],
     [],
   ]);
+});
+
+it("shows the user status and only the action that applies in Top storage users", async () => {
+  const overview: AdminOverviewResponse = {
+    users: { total: 3, new24h: 0, new7d: 0, new30d: 3 },
+    traces: { active: 0, pending: 0, quarantined: 0, pendingPurge: 0 },
+    storage: { totalBytes: 600, anonBytes: 0, registeredBytes: 600, maxBytes: 1 },
+    guardrail: { mode: "auto", tripped: false, maxStorageGb: 1, maxDailyUploads: 1 },
+    topUsers: [
+      { userId: "user_1", email: "alice@example.com", usedBytes: 300, traceCount: 3, status: "active" },
+      { userId: "usr_active", email: "active@example.com", usedBytes: 200, traceCount: 2, status: "active" },
+      { userId: "usr_susp", email: "susp@example.com", usedBytes: 100, traceCount: 1, status: "suspended" },
+    ],
+    analytics30d: null,
+    lastReconcile: null,
+  };
+  vi.spyOn(api.admin, "overview").mockResolvedValue(overview);
+  vi.spyOn(api.admin, "reports").mockResolvedValue({ items: [] });
+  view = await render(
+    <SessionProvider initial={adminMe}>
+      <AdminPage />
+    </SessionProvider>,
+  );
+  const rows = Array.from(view.container.querySelectorAll("tbody tr"));
+  expect(rows).toHaveLength(3);
+  const rowText = (i: number) => rows[i]?.textContent ?? "";
+  const rowButtons = (i: number) =>
+    Array.from(rows[i]?.querySelectorAll("button") ?? []).map((b) => b.textContent);
+  // The signed-in admin's own row: no actions.
+  expect(rowText(0)).toContain("alice@example.com");
+  expect(rowText(0)).toContain("active");
+  expect(rowButtons(0)).toEqual([]);
+  // An active user: Suspend only.
+  expect(rowText(1)).toContain("active@example.com");
+  expect(rowText(1)).toContain("active");
+  expect(rowButtons(1)).toEqual(["Suspend"]);
+  // A suspended user: Unsuspend only.
+  expect(rowText(2)).toContain("susp@example.com");
+  expect(rowText(2)).toContain("suspended");
+  expect(rowButtons(2)).toEqual(["Unsuspend"]);
 });

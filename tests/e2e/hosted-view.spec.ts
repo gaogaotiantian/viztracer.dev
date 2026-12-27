@@ -32,6 +32,9 @@ test.describe("hosted view (/s/:token)", () => {
     await expect(page.getByTestId("viewer-iframe")).toHaveAttribute("sandbox", VIEWER_SANDBOX);
     const frame = await perfettoFrame(page);
     expect(await clickPythonSlice(page, frame)).toMatch(SOURCE_PANEL);
+    const sidebarText = await frame.locator("body").innerText();
+    expect(sidebarText.includes("trace.json.gz")).toBe(true);
+    expect(sidebarText.includes("v1.k1.")).toBe(false);
     // View flows: zero external requests, full stop.
     expect(watch.externalSince(mark)).toEqual([]);
   });
