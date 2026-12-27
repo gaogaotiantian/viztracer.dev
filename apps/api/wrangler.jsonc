@@ -43,7 +43,7 @@
       "name": "vt-api-staging",
       "workers_dev": false,
       "preview_urls": false,
-      "routes": [{ "pattern": "staging.viztracer.dev", "custom_domain": true }],
+      // Attach staging.viztracer.dev once in Cloudflare. Omit routes so CI needs no zone write access.
       "d1_databases": [
         {
           "binding": "DB",
