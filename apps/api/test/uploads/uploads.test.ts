@@ -5,6 +5,7 @@ import {
   normalizeIpPrefix,
   PENDING_UPLOAD_TTL_MS,
   sha256Hex,
+  TIER_LIMITS,
   UploadResponseSchema,
   utcDay,
 } from "@vt/contracts";
@@ -12,10 +13,13 @@ import {
   alwaysFalseTurnstile,
   anonymousAuth,
   corruptGzip,
+  generatorToStream,
   gunzipText,
   gzip,
   gzipBombBytes,
+  gzipStream,
   nonTraceGzip,
+  readAll,
   seedDailyCounter,
   seedTrace,
   seedUser,
@@ -193,6 +197,41 @@ describe("pre-checks and validation failures", () => {
     expect([res.status, await errorCode(res)]).toEqual([413, "FILE_TOO_LARGE"]);
     expect(pulls).toBeLessThan(100); // body never drained
     expect(await traceRows()).toEqual([]);
+  });
+
+  it("enforces the anonymous raw cap while accepting the same compressed trace for free accounts", async () => {
+    // Valid JSON, generated a chunk at a time; no large raw allocation or committed fixture.
+    function* trace() {
+      const prefix = '{"traceEvents":[';
+      const suffix = "]}";
+      const block = " ".repeat(1024 * 1024);
+      yield prefix;
+      let remaining = TIER_LIMITS.anonymous.maxRawBytes + 1 - prefix.length - suffix.length;
+      while (remaining > 0) {
+        const chunk = block.slice(0, remaining);
+        yield chunk;
+        remaining -= chunk.length;
+      }
+      yield suffix;
+    }
+    const bytes = await readAll(gzipStream(generatorToStream(trace())));
+    expect(bytes.byteLength).toBeLessThan(TIER_LIMITS.anonymous.maxCompressedBytes);
+    const anonymous = await putUpload(makeUploadApp({ auth: anon() }), bytes, { turnstile: "tok" });
+    expect(anonymous.status).toBe(413);
+    expect(await anonymous.json()).toMatchObject({
+      error: {
+        code: "DECOMPRESSION_LIMIT_EXCEEDED",
+        message: "This trace is larger than the 50 MB limit for uncompressed traces.",
+      },
+    });
+    expect(await traceRows()).toEqual([]);
+    expect(await r2Keys()).toEqual([]);
+
+    const uid = await seedUser(env.DB);
+    const registered = await putUpload(makeUploadApp({ auth: userAuth({ id: uid }) }), bytes);
+    expect(registered.status).toBe(201);
+    expect((await traceRows()).map((row) => row.state)).toEqual(["active"]);
+    expect(await r2Keys()).toHaveLength(1);
   });
 
   it("rejects a missing or zero Content-Length, bad sha header and meta", async () => {

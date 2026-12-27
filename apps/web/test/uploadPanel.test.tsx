@@ -11,7 +11,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { TurnstileWidgetProps } from "../src/components/TurnstileWidget";
 import { UploadPanel, type UploadPanelDeps } from "../src/components/UploadPanel";
 import { buildPrepareOptions, DEFAULT_PRIVACY_OPTIONS } from "../src/lib/prepare";
-import type { ScrubberClient } from "../src/lib/scrubberClient";
+import { type ScrubberClient, ScrubberClientError } from "../src/lib/scrubberClient";
 import { anonMe, inspectResult, traceItem, userMe } from "./fixtures";
 import { click, flush, type Rendered, renderDataRouter } from "./render";
 
@@ -141,7 +141,11 @@ it("does not offer retry when the compressed trace is too large", async () => {
     cancel() {},
   });
   view = await render(anonMe, { api, scrubber });
-  expect(view.container.textContent).toContain("exceeds your upload size limit");
+  expect(view.container.textContent).toContain(
+    "This trace is 10 MB after compression, over the 10 MB compressed limit.",
+  );
+  expect(view.container.textContent).toContain("Sign in for free to upload traces up to 200 MB.");
+  expect(button("Sign in for free")).not.toBeNull();
   expect(button("Try again")).toBeNull();
   expect(upload).not.toHaveBeenCalled();
 });
@@ -168,6 +172,7 @@ it("automatically sends a signed-in upload to its private viewer", async () => {
   });
   expect(routed.router.state.location.pathname).toBe(`/t/${result.trace.id}`);
   expect(upload.mock.calls[0]?.[0].turnstileToken).toBeUndefined();
+  expect(scrubber.inspect.mock.calls[0]?.[2]).toBe(userMe.limits.maxRawBytes);
 });
 
 it("lets a signed-in user recover from an old trace with a one-click unmodified upload", async () => {
@@ -269,13 +274,19 @@ it("waits for a current token if verification expires during preparation", async
   expect(upload.mock.calls[0]?.[0].turnstileToken).toBe("current-token");
 });
 
-it("rejects a prepared trace over the compressed upload limit before calling the API", async () => {
+it("inspects with the tier raw limit and invites anonymous users to sign in before preparing or uploading", async () => {
   const { api, upload, scrubber } = fakes();
-  scrubber.prepare.mockReturnValue({
-    promise: Promise.resolve({ ...prepared, compressedBytes: anonMe.limits.maxCompressedBytes + 1 }),
+  const message = "This trace is larger than the 50 MB limit for uncompressed traces.";
+  scrubber.inspect.mockImplementation(() => ({
+    promise: Promise.reject(new ScrubberClientError("DECOMPRESSION_LIMIT_EXCEEDED", message)),
     cancel() {},
-  });
+  }));
   view = await render(anonMe, { api, scrubber });
-  expect(view.container.textContent).toContain("exceeds your upload size limit");
+  expect(scrubber.inspect.mock.calls[0]?.[2]).toBe(anonMe.limits.maxRawBytes);
+  expect(view.container.textContent).toContain(message);
+  expect(view.container.textContent).toContain("Sign in for free to upload traces up to 200 MB.");
+  expect(button("Sign in for free")).not.toBeNull();
+  expect(button("Try again")).toBeNull();
+  expect(scrubber.prepare).not.toHaveBeenCalled();
   expect(upload).not.toHaveBeenCalled();
 });

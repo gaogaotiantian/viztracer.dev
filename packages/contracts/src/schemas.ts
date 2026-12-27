@@ -55,6 +55,7 @@ export const UsageViewSchema = z.object({
 export type UsageView = z.infer<typeof UsageViewSchema>;
 
 export const TierLimitsSchema = z.object({
+  maxRawBytes: z.number(),
   maxCompressedBytes: z.number(),
   maxUploadsPerDay: z.number(),
   maxStoredTraces: z.number().nullable(),

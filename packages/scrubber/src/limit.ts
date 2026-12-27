@@ -14,7 +14,7 @@ export class ByteLimitTransformStream extends TransformStream<Uint8Array, Uint8A
         if (total > limit) {
           throw new ScrubberError(
             "DECOMPRESSION_LIMIT_EXCEEDED",
-            `Trace exceeds the ${Math.round(limit / (1024 * 1024))} MiB decompressed size limit.`,
+            `This trace is larger than the ${limit / (1024 * 1024)} MB limit for uncompressed traces.`,
           );
         }
         controller.enqueue(chunk);

@@ -9,10 +9,10 @@ export type ProgressFn = (phase: ProgressPhase, percent: number) => void;
 
 export interface OpenOptions {
   signal?: AbortSignal | undefined;
-  limit?: number;
+  limit?: number | undefined;
 }
 
-/** Decompressed (or raw) trace bytes of a file, capped at the 512 MiB v1.0 limit. */
+/** Decompressed (or raw) trace bytes, capped at the requested limit or absolute v1.0 safety ceiling. */
 export interface TraceSource {
   readonly isGzipped: boolean;
   readonly size: number;
@@ -39,7 +39,11 @@ export async function openTraceSource(file: Blob, opts: OpenOptions = {}): Promi
   });
   let stream: ReadableStream<Uint8Array> = file.stream().pipeThrough(counter);
   if (isGzipped) stream = stream.pipeThrough(new DecompressionStream("gzip") as unknown as ByteTransform);
-  stream = stream.pipeThrough(new ByteLimitTransformStream(opts.limit ?? MAX_DECOMPRESSED_BYTES_V1));
+  stream = stream.pipeThrough(
+    new ByteLimitTransformStream(
+      Math.min(opts.limit ?? MAX_DECOMPRESSED_BYTES_V1, MAX_DECOMPRESSED_BYTES_V1),
+    ),
+  );
   const reader = stream.getReader();
   const signal = opts.signal;
   return {

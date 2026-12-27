@@ -360,6 +360,19 @@ describe("worker RPC", () => {
     expect(msgs.find((m) => m.id === "3" && m.type === "PREPARE_OK")).toBeDefined();
     expect(msgs.some((m) => m.type === "PROGRESS" && m.phase === "hashing")).toBe(true);
 
+    const raw = fileOf(smallTraceV2());
+    for (const file of [raw, await gzFileOf(smallTraceV2())]) {
+      await handle({ id: "limited", type: "INSPECT", file, limit: raw.size - 1 }, post);
+      expect(msgs.find((m) => m.id === "limited" && m.type !== "PROGRESS")).toMatchObject({
+        type: "ERROR",
+        code: "DECOMPRESSION_LIMIT_EXCEEDED",
+        message: `This trace is larger than the ${(raw.size - 1) / (1024 * 1024)} MB limit for uncompressed traces.`,
+      });
+      msgs.length = 0;
+      await handle({ id: "exact", type: "INSPECT", file, limit: raw.size }, post);
+      expect(msgs.find((m) => m.id === "exact" && m.type === "INSPECT_OK")).toBeDefined();
+    }
+
     const pending = handle({ id: "4", type: "INSPECT", file: fileOf(smallTraceV2()) }, post);
     await handle({ id: "c", type: "CANCEL", idToCancel: "4" }, post);
     await pending;

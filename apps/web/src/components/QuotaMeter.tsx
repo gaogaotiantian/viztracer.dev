@@ -30,8 +30,9 @@ export function QuotaMeter({ me }: { me: MeResponse }) {
         </span>
       </div>
       <p className="mt-2 text-xs text-slate-500">
-        Max {formatBytes(limits.maxCompressedBytes)} per compressed upload · traces expire after{" "}
-        {limits.retentionDays} days{limits.canExtendExpiry ? " (extendable)" : ""}.
+        Traces up to {formatBytes(limits.maxRawBytes)} uncompressed ({formatBytes(limits.maxCompressedBytes)}{" "}
+        compressed limit) · traces expire after {limits.retentionDays} days
+        {limits.canExtendExpiry ? " (extendable)" : ""}.
       </p>
     </Card>
   );

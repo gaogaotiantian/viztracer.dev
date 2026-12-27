@@ -3,11 +3,12 @@ import {
   ApiClientError,
   type InspectResult,
   type MeResponse,
+  TIER_LIMITS,
   type UploadResponse,
 } from "@vt/contracts";
 import { type ComponentType, useCallback, useEffect, useRef, useState } from "react";
 import { useBlocker, useNavigate } from "react-router";
-import { api as defaultApi, errorMessage, messageForCode } from "../lib/api";
+import { api as defaultApi, errorMessage } from "../lib/api";
 import { formatBytes } from "../lib/format";
 import { ANONYMIZED_PREFIX, buildPrepareOptions, type PrivacyOptions } from "../lib/prepare";
 import {
@@ -34,7 +35,7 @@ type Stage =
   | { kind: "working"; label: string; percent: number | null }
   | { kind: "uploading" }
   | { kind: "done"; result: UploadResponse; anonymizedPrefix: string | null }
-  | { kind: "error"; message: string; unsupported: boolean; retryable: boolean };
+  | { kind: "error"; message: string; unsupported: boolean; retryable: boolean; signIn?: boolean };
 
 const PHASE_LABEL: Record<ScrubPhase, string> = {
   decompressing: "Decompressing",
@@ -135,12 +136,17 @@ export function UploadPanel({
       operationRef.current = operation;
       const isAnonymous = me.user === null;
       const privacyMode = isAnonymous ? "scrub" : choices.mode;
+      const signInMessage = `Sign in for free to upload traces up to ${formatBytes(TIER_LIMITS.free.maxRawBytes)}.`;
       try {
         const scrubber = deps.scrubber ?? getScrubberClient();
         setStage({ kind: "working", label: "Checking trace", percent: 0 });
-        const inspection = scrubber.inspect(target, (_phase, percent) => {
-          if (!operation.signal.aborted) setStage({ kind: "working", label: "Checking trace", percent });
-        });
+        const inspection = scrubber.inspect(
+          target,
+          (_phase, percent) => {
+            if (!operation.signal.aborted) setStage({ kind: "working", label: "Checking trace", percent });
+          },
+          me.limits.maxRawBytes,
+        );
         cancelRef.current = inspection.cancel;
         const inspect: InspectResult = await inspection.promise;
         if (operation.signal.aborted) return;
@@ -175,11 +181,13 @@ export function UploadPanel({
         if (operation.signal.aborted) return;
         cancelRef.current = null;
         if (prepared.compressedBytes > me.limits.maxCompressedBytes) {
+          const signIn = isAnonymous && prepared.compressedBytes <= TIER_LIMITS.free.maxCompressedBytes;
           setStage({
             kind: "error",
             unsupported: false,
             retryable: false,
-            message: `${messageForCode("FILE_TOO_LARGE")} (${formatBytes(prepared.compressedBytes)} > ${formatBytes(me.limits.maxCompressedBytes)}). Choose a smaller trace or reduce the data you record.`,
+            signIn,
+            message: `This trace is ${formatBytes(prepared.compressedBytes)} after compression, over the ${formatBytes(me.limits.maxCompressedBytes)} compressed limit. ${signIn ? signInMessage : "Choose a smaller trace or reduce the data you record."}`,
           });
           return;
         }
@@ -227,13 +235,21 @@ export function UploadPanel({
             error instanceof ApiClientError
               ? ["INTERNAL_ERROR", "CHECKSUM_MISMATCH", "TURNSTILE_FAILED"].includes(error.code)
               : !(error instanceof ScrubberClientError);
+          const rawLimitExceeded =
+            (error instanceof ScrubberClientError || error instanceof ApiClientError) &&
+            error.code === "DECOMPRESSION_LIMIT_EXCEEDED";
+          const signIn = isAnonymous && rawLimitExceeded;
+          const message = errorMessage(error);
           const network =
             error instanceof TypeError || (error instanceof Error && /network|fetch/i.test(error.message));
           setStage({
             kind: "error",
-            message: network ? "Check your connection and try again." : errorMessage(error),
+            message: network
+              ? "Check your connection and try again."
+              : `${message}${signIn ? ` ${signInMessage}` : ""}`,
             unsupported: false,
             retryable,
+            signIn,
           });
         }
       } finally {
@@ -391,6 +407,7 @@ export function UploadPanel({
               )}
             </div>
             <div className="flex flex-wrap gap-3">
+              {stage.signIn && <Button onClick={onSignIn}>Sign in for free</Button>}
               {stage.retryable && (
                 <Button variant="secondary" onClick={() => retry()}>
                   Try again

@@ -132,6 +132,7 @@ export function createUploadRoutes() {
           bucket: c.env.TRACE_BUCKET,
           body: c.req.raw.body,
           contentLength,
+          maxDecompressedBytes: limits.maxRawBytes,
           r2Key,
           sha256Hex: sha256,
         });

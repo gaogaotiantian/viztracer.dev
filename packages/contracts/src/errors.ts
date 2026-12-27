@@ -10,7 +10,7 @@ export const ErrorCodeSchema = z.enum([
   "VALIDATION_ERROR", // 400
   "INVALID_GZIP", // 400 — corrupt gzip or missing 0x1f 0x8b
   "INVALID_TRACE_JSON", // 400 — opening JSON prefix missing "traceEvents"
-  "DECOMPRESSION_LIMIT_EXCEEDED", // 413 — gzip bomb or raw trace exceeds 512 MiB v1.0 cap
+  "DECOMPRESSION_LIMIT_EXCEEDED", // 413 — raw trace exceeds the tier limit or absolute v1.0 safety ceiling
   "UNSUPPORTED_VERSION_FOR_SCRUB", // 422 — scrubbing requested but version < 2.0.0 or legacy keys present
   "CHECKSUM_MISMATCH", // 400 — X-Trace-Sha256 != server R2 SHA-256
   "FILE_TOO_LARGE", // 413 — Content-Length > tier.maxCompressedBytes

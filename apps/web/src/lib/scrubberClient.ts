@@ -28,7 +28,7 @@ export interface ScrubberTask<T> {
 }
 
 export interface ScrubberClient {
-  inspect(file: File, onProgress?: ProgressFn): ScrubberTask<InspectResult>;
+  inspect(file: File, onProgress?: ProgressFn, limit?: number): ScrubberTask<InspectResult>;
   prepare(file: File, options: PrepareOptions, onProgress?: ProgressFn): ScrubberTask<PrepareResult>;
 }
 
@@ -69,7 +69,11 @@ export function createScrubberClient(worker: WorkerLike): ScrubberClient {
   }
 
   return {
-    inspect: (file, onProgress) => start<InspectResult>((id) => ({ id, type: "INSPECT", file }), onProgress),
+    inspect: (file, onProgress, limit) =>
+      start<InspectResult>(
+        (id) => ({ id, type: "INSPECT", file, ...(limit === undefined ? {} : { limit }) }),
+        onProgress,
+      ),
     prepare: (file, options, onProgress) =>
       start<PrepareResult>((id) => ({ id, type: "PREPARE_UPLOAD", file, options }), onProgress),
   };

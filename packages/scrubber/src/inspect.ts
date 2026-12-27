@@ -5,13 +5,15 @@ import { makeProgress, openTraceSource, type ProgressFn } from "./source";
 import { TRACE_KNOWN_KEYS, TraceHandler } from "./trace-handler";
 
 export interface InspectOptions {
+  /** Raw upload limit; local inspection defaults to the absolute v1.0 safety ceiling. */
+  limit?: number | undefined;
   onProgress?: ProgressFn | undefined;
   signal?: AbortSignal | undefined;
 }
 
 /** Pass 1: stream the (decompressed) trace once, collecting stats and validating structure. Never builds a tree. */
 export async function inspectTrace(file: Blob, opts: InspectOptions = {}): Promise<InspectResult> {
-  const src = await openTraceSource(file, { signal: opts.signal });
+  const src = await openTraceSource(file, { signal: opts.signal, limit: opts.limit });
   const handler = new TraceHandler({ collect: true });
   const scanner = new JsonScanner(handler, false, TRACE_KNOWN_KEYS);
   const tick = makeProgress(opts.onProgress, "scanning", src);

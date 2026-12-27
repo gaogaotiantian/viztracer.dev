@@ -8,7 +8,7 @@ export type PrepareOptions =
   | { scrub: true; stripSourceCode: boolean; anonymizePathPrefix?: { from: string; to: string } };
 
 export type ScrubberRequest =
-  | { id: string; type: "INSPECT"; file: File }
+  | { id: string; type: "INSPECT"; file: File; limit?: number }
   | { id: string; type: "PREPARE_UPLOAD"; file: File; options: PrepareOptions }
   | { id: string; type: "CANCEL"; idToCancel: string };
 
