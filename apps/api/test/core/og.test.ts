@@ -41,6 +41,7 @@ describe("GET /s/:token", () => {
     expect(html).toContain(`<meta property="og:image" content="${APP_ORIGIN}/og-card.png">`);
     expect(html).toContain(`<meta name="twitter:image" content="${APP_ORIGIN}/og-card.png">`);
     expect(html).toMatch(/<title>[^<]{1,140}<\/title>/);
+    expect(html).toContain("... - VizTracer</title>");
     expect(html).toContain('<div id="root">');
     expect(res.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
     expect(res.headers.get("Referrer-Policy")).toBe("no-referrer");
