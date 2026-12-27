@@ -4,7 +4,7 @@ import { REPO_URL } from "../config";
 import { signOut } from "../lib/auth";
 import { useSession } from "../lib/session";
 import { AccountMenu } from "./AccountMenu";
-import { GitHubIcon } from "./icons";
+import { DashboardIcon, GitHubIcon } from "./icons";
 import { SignInButtons } from "./SignInButtons";
 import { SiteBrand } from "./SiteBrand";
 import { Button, FOCUS_RING, Modal, textLink } from "./ui";
@@ -42,17 +42,21 @@ export function Layout() {
             Beta
           </span>
           <nav aria-label="Main" className="ml-2 hidden items-center gap-1 md:flex lg:ml-3">
+            {user && (
+              <NavLink
+                to="/dashboard"
+                className={(state) => `${navCls(state)} inline-flex items-center gap-1.5 font-medium`}
+              >
+                <DashboardIcon className="size-4 text-teal-700" />
+                Dashboard
+              </NavLink>
+            )}
             <NavLink to="/about" className={navCls}>
               How it works
             </NavLink>
             <NavLink to="/plans" className={navCls}>
               Plans
             </NavLink>
-            {user && (
-              <NavLink to="/dashboard" className={navCls}>
-                Dashboard
-              </NavLink>
-            )}
             {user?.isAdmin && (
               <NavLink to="/admin" className={navCls}>
                 Admin
