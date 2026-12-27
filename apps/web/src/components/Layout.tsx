@@ -36,6 +36,12 @@ export function Layout() {
         aria-hidden={immersive || undefined}
         className="sticky top-0 z-20 shrink-0 border-b border-slate-200/80 bg-white/80 backdrop-blur"
       >
+        {import.meta.env.STAGING && (
+          <div className="bg-amber-100 px-4 py-2 text-center text-sm text-amber-950">
+            <strong>Staging</strong> · Accounts and traces may be deleted at any time without notice. Keep
+            your own copies.
+          </div>
+        )}
         <div className="mx-auto flex min-h-14 max-w-7xl items-center gap-x-2 px-4 lg:gap-x-3 lg:px-6">
           <SiteBrand />
           <span className="hidden min-[360px]:inline rounded-full bg-teal-50 px-2 py-0.5 text-xs font-semibold tracking-wide text-teal-800 ring-1 ring-inset ring-teal-700/15">

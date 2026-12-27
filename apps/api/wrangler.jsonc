@@ -53,18 +53,18 @@
         }
       ],
       "r2_buckets": [{ "binding": "TRACE_BUCKET", "bucket_name": "vt-traces-staging" }],
-      "analytics_engine_datasets": [{ "binding": "ANALYTICS", "dataset": "vt_events" }],
+      "analytics_engine_datasets": [{ "binding": "ANALYTICS", "dataset": "vt_events_staging" }],
       "ratelimits": [
         { "name": "RL_API", "namespace_id": "1101", "simple": { "limit": 60, "period": 60 } },
         { "name": "RL_UPLOAD", "namespace_id": "1102", "simple": { "limit": 10, "period": 60 } }
       ],
       "triggers": { "crons": ["0 * * * *"] },
-      "observability": { "enabled": true },
+      "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
       "vars": {
         "APP_ORIGIN": "https://staging.viztracer.dev",
         "VIEWER_ORIGIN": "https://staging-viewer.viztracer.dev",
-        "GUARDRAIL_MAX_STORAGE_GB": "100",
-        "GUARDRAIL_MAX_DAILY_UPLOADS": "2000",
+        "GUARDRAIL_MAX_STORAGE_GB": "5",
+        "GUARDRAIL_MAX_DAILY_UPLOADS": "100",
         "ADMIN_USER_IDS": "",
         "CF_ACCOUNT_ID": "<staging-account-id>"
       }

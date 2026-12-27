@@ -49,6 +49,13 @@ describe("_headers generation", () => {
     expect(file).toMatch(/\/index\.html\n {2}Cache-Control: no-cache/);
   });
 
+  it("prevents HTML injection and excludes only staging from search results", () => {
+    const staging = buildHeadersFile("https://staging-viewer.viztracer.dev", true);
+    expect(staging).toContain("Cache-Control: no-transform");
+    expect(staging).toContain("X-Robots-Tag: noindex");
+    expect(buildHeadersFile("https://viewer.viztracer.dev")).not.toContain("noindex");
+  });
+
   it("keeps the static-asset CSP identical to the Worker CSP", async () => {
     // Dynamic path so the web tsconfig never type-checks API (workers-types) sources.
     const securityModule = new URL("../../api/src/middleware/security.ts", import.meta.url).pathname;

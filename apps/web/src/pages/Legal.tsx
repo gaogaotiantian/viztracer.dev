@@ -15,8 +15,10 @@ const PAGES: Record<string, { title: string; body: () => ReactNode }> = {
         </p>
         <p>
           You are responsible for what you upload and share. You must have the right to upload the content,
-          and it must comply with the Acceptable Use Policy. Anonymous uploads expire after 7 days;
-          free-account uploads expire after 30 days unless extended.
+          and it must comply with the Acceptable Use Policy.{" "}
+          {import.meta.env.STAGING
+            ? "Staging data is separate from production. We may delete staging accounts and traces at any time without notice."
+            : "Anonymous uploads expire after 7 days. Free-account uploads expire after 30 days unless extended."}
         </p>
         <p>
           We may remove content or suspend accounts that violate these terms or the Acceptable Use Policy. We

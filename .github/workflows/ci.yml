@@ -110,11 +110,6 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_STAGING == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      STAGING_BENCH_SESSION_COOKIE: ${{ secrets.STAGING_BENCH_SESSION_COOKIE }}
-      WRANGLER_SEND_METRICS: "false"
     steps:
       - uses: actions/checkout@v4
 
@@ -139,41 +134,36 @@ jobs:
         if: steps.perfetto-cache.outputs.cache-hit != 'true'
         run: pnpm sync:perfetto
 
-      - name: Guard staging origins
-        env:
-          VITE_VIEWER_ORIGIN: ${{ vars.STAGING_VIEWER_ORIGIN }}
-          STAGING_APP_ORIGIN: ${{ vars.STAGING_APP_ORIGIN }}
-        run: |
-          test -n "$VITE_VIEWER_ORIGIN" || { echo "vars.STAGING_VIEWER_ORIGIN is required"; exit 1; }
-          test -n "$STAGING_APP_ORIGIN" || { echo "vars.STAGING_APP_ORIGIN is required"; exit 1; }
-
-      # Origins are baked into dist/_headers and index.html at build time, so build per environment.
+      # Keep the build and Worker origins aligned. Staging includes a retention warning and noindex.
       - name: Build SPA for staging
         env:
-          VITE_APP_ORIGIN: ${{ vars.STAGING_APP_ORIGIN }}
-          VITE_VIEWER_ORIGIN: ${{ vars.STAGING_VIEWER_ORIGIN }}
+          VITE_APP_ORIGIN: https://staging.viztracer.dev
+          VITE_VIEWER_ORIGIN: https://staging-viewer.viztracer.dev
           VITE_TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY_STAGING }}
           VITE_ALLOW_TEST_TURNSTILE: "0"
-        run: pnpm --filter @vt/web build
+        run: |
+          pnpm --filter @vt/web build
+          grep -Fq "X-Robots-Tag: noindex" apps/web/dist/_headers
 
-      - name: Apply D1 migrations (staging, remote)
-        run: pnpm --filter @vt/api exec wrangler d1 migrations apply DB --remote --env staging
-
-      - name: Deploy API Worker (staging)
-        run: pnpm --filter @vt/api exec wrangler deploy --env staging
-
-      - name: Deploy viewer Worker (staging)
-        run: pnpm --filter @vt/viewer exec wrangler deploy --env staging
-
-      # Optional: real CPU/throughput numbers for a 25 MiB trace. Needs a registered session cookie (anonymous cap is 10 MiB).
-      - name: Staging benchmark (25 MiB, optional)
+      - name: Resolve staging bindings, migrate D1 and deploy both Workers
         env:
-          BENCH_APP_ORIGIN: ${{ vars.STAGING_APP_ORIGIN }}
-          BENCH_VIEWER_ORIGIN: ${{ vars.STAGING_VIEWER_ORIGIN }}
-        if: env.STAGING_BENCH_SESSION_COOKIE != ''
-        run: >-
-          node --experimental-strip-types scripts/bench-stream-cpu.ts
-          --app-origin "$BENCH_APP_ORIGIN"
-          --viewer-origin "$BENCH_VIEWER_ORIGIN"
-          --size-mib 25
-          --session-cookie "$STAGING_BENCH_SESSION_COOKIE"
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-f0-9]{32}$ ]]
+          db_id=$(pnpm --filter @vt/api exec wrangler d1 list --json |
+            jq -er '[.[] | select(.name == "vt-api-staging")] | select(length == 1) | .[0].uuid')
+          [[ "$db_id" =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]]
+          sed -i "s/<staging-d1-id>/$db_id/; s/<staging-account-id>/$CLOUDFLARE_ACCOUNT_ID/" apps/api/wrangler.jsonc
+          pnpm --filter @vt/api exec wrangler d1 migrations apply DB --remote --env staging
+          pnpm --filter @vt/viewer exec wrangler deploy --env staging
+          pnpm --filter @vt/api exec wrangler deploy --env staging
+
+      - name: Smoke test staging
+        run: |
+          curl --fail --silent --show-error --retry 3 https://staging.viztracer.dev/api/v1/me | jq -e 'has("user") and .user == null'
+          curl --fail --silent --show-error --retry 3 https://staging-viewer.viztracer.dev/embed | grep -F "https://staging.viztracer.dev" > /dev/null

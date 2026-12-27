@@ -148,7 +148,9 @@ describe("perfetto assets", () => {
     for (const path of ["/perfetto/", "/perfetto/index.html", "/perfetto/service_worker.js"]) {
       const res = await call(path);
       expect(res.status, path).toBe(200);
-      expect(res.headers.get("Cache-Control")).toBe("public, max-age=300, stale-while-revalidate=86400");
+      expect(res.headers.get("Cache-Control")).toBe(
+        "public, max-age=300, stale-while-revalidate=86400, no-transform",
+      );
       expect(res.headers.get("Content-Security-Policy")).toBe(PERFETTO_CSP);
       expectDefaults(res);
     }
@@ -185,7 +187,9 @@ describe("embed", () => {
       const res = await call(path);
       expect(res.status, path).toBe(200);
       expect(res.headers.get("Content-Security-Policy")).toBe(EMBED_CSP);
-      expect(res.headers.get("Cache-Control")).toBe("public, max-age=300, stale-while-revalidate=86400");
+      expect(res.headers.get("Cache-Control")).toBe(
+        "public, max-age=300, stale-while-revalidate=86400, no-transform",
+      );
       expectDefaults(res);
     }
   });

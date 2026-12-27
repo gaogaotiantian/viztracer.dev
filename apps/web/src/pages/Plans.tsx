@@ -83,7 +83,7 @@ export function PlansPage() {
                     </dd>
                   </div>
                   <div>
-                    <dt>Retention</dt>
+                    <dt>{import.meta.env.STAGING ? "Expiry" : "Retention"}</dt>
                     <dd className="mt-1 text-base font-semibold text-slate-900 @xs:text-lg @sm:text-2xl">
                       {limits.retentionDays} days
                     </dd>

@@ -117,7 +117,7 @@ export function createOgRoutes(): Hono<CoreEnv> {
     headers.set("Content-Type", "text/html; charset=utf-8");
     headers.set("X-Robots-Tag", "noindex, nofollow");
     headers.set("Referrer-Policy", "no-referrer");
-    headers.set("Cache-Control", "private, no-store");
+    headers.set("Cache-Control", "private, no-store, no-transform");
     for (const [k, v] of Object.entries(appSecurityHeaders(c.env.VIEWER_ORIGIN))) headers.set(k, v);
     return new Response(res.body, { status: res.status, headers });
   });
