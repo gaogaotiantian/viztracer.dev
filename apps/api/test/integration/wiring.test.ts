@@ -95,7 +95,7 @@ describe("/s/:token through the real app", () => {
     expect(html).toContain('<meta property="og:title" content="&quot; script alert(1) /script"');
     expect(html).toContain("1.50 s · 42 events · VizTracer 2.0.1");
     expect(res.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
-    expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store, no-transform");
 
     const unknown = await call("/s/WiringShareTokenUnknown1", {}, { ASSETS: fakeAssets(INDEX) });
     const generic = await unknown.text();

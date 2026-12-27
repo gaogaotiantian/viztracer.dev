@@ -65,7 +65,11 @@ export function createAdminRoutes(): Hono<CoreEnv> {
       users.getAdminOverviewRollups(now()),
       guardrail.getStatus(),
       moderation.getSystemConfig(SYSTEM_CONFIG_KEYS.lastReconcile),
-      queryAnalytics30d({ accountId: c.env.CF_ACCOUNT_ID, apiToken: c.env.CF_ANALYTICS_API_TOKEN }),
+      queryAnalytics30d({
+        dataset: c.env.APP_ORIGIN === "https://staging.viztracer.dev" ? "vt_events_staging" : "vt_events",
+        accountId: c.env.CF_ACCOUNT_ID,
+        apiToken: c.env.CF_ANALYTICS_API_TOKEN,
+      }),
     ]);
     const lastValue = last?.value;
     const body: AdminOverviewResponse = {

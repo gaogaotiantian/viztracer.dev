@@ -51,10 +51,12 @@ export function appCsp(viewerOrigin: string): string {
   ].join("; ");
 }
 
-export function buildHeadersFile(viewerOrigin: string): string {
+export function buildHeadersFile(viewerOrigin: string, staging = false): string {
   const origin = assertOrigin(viewerOrigin);
   const lines = [
     "/*",
+    "  Cache-Control: no-transform",
+    ...(staging ? ["  X-Robots-Tag: noindex"] : []),
     "  Strict-Transport-Security: max-age=31536000; includeSubDomains",
     "  X-Content-Type-Options: nosniff",
     "  X-Frame-Options: DENY",

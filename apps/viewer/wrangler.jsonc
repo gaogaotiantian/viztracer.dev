@@ -25,7 +25,7 @@
       "preview_urls": false,
       "routes": [{ "pattern": "staging-viewer.viztracer.dev", "custom_domain": true }],
       "r2_buckets": [{ "binding": "TRACE_BUCKET", "bucket_name": "vt-traces-staging" }],
-      "analytics_engine_datasets": [{ "binding": "ANALYTICS", "dataset": "vt_events" }],
+      "analytics_engine_datasets": [{ "binding": "ANALYTICS", "dataset": "vt_events_staging" }],
       "vars": {
         "APP_ORIGIN": "https://staging.viztracer.dev",
         "VIEWER_ORIGIN": "https://staging-viewer.viztracer.dev"

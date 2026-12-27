@@ -1,5 +1,6 @@
 import { registeredUpload, sessionCookieForApp } from "./support/api";
 import { e2eTrace } from "./support/fixture";
+import { direct } from "./support/stack";
 import { expect, test } from "./support/test";
 
 test("dashboard distinguishes empty storage from filtered results", async ({ context, page }) => {
@@ -46,7 +47,7 @@ test("download failure offers a retry without hiding the viewer", async ({ conte
 test("admin takedown dialog requires a reason and submits the owner choice", async ({ context, page }) => {
   await context.addCookies([sessionCookieForApp()]);
   await page.route("**/api/v1/me", async (route) => {
-    const response = await route.fetch();
+    const response = await route.fetch({ url: direct(route.request().url()) });
     const me = await response.json();
     me.user.isAdmin = true;
     await route.fulfill({ response, json: me });

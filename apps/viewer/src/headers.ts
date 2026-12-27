@@ -5,10 +5,11 @@ export const DEFAULT_CSP = "default-src 'none'; frame-ancestors 'none'";
 export const DOWNLOAD_CSP = "default-src 'none'; sandbox";
 export const NO_STORE = "private, no-store";
 export const IMMUTABLE = "public, max-age=31536000, immutable";
-export const SHORT_CACHE = "public, max-age=300, stale-while-revalidate=86400";
+export const SHORT_CACHE = "public, max-age=300, stale-while-revalidate=86400, no-transform";
 
 const BASE_HEADERS: ReadonlyArray<readonly [string, string]> = [
   ["X-Content-Type-Options", "nosniff"],
+  ["X-Robots-Tag", "noindex"],
   ["Referrer-Policy", "no-referrer"],
   ["Strict-Transport-Security", "max-age=31536000; includeSubDomains"],
 ];

@@ -45,7 +45,7 @@ describe("GET /s/:token", () => {
     expect(html).toContain('<div id="root">');
     expect(res.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
     expect(res.headers.get("Referrer-Policy")).toBe("no-referrer");
-    expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store, no-transform");
     expect(res.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
   });
 

@@ -4,12 +4,12 @@ import { defineConfig, loadEnv, type Plugin } from "vite";
 import { buildHeadersFile, resolveOrigins } from "./headers";
 
 /** Emits `dist/_headers` for Cloudflare Workers Static Assets from VITE_VIEWER_ORIGIN. */
-function headersPlugin(viewerOrigin: string): Plugin {
+function headersPlugin(viewerOrigin: string, staging: boolean): Plugin {
   return {
     name: "vt-headers",
     apply: "build",
     generateBundle() {
-      this.emitFile({ type: "asset", fileName: "_headers", source: buildHeadersFile(viewerOrigin) });
+      this.emitFile({ type: "asset", fileName: "_headers", source: buildHeadersFile(viewerOrigin, staging) });
     },
   };
 }
@@ -17,6 +17,7 @@ function headersPlugin(viewerOrigin: string): Plugin {
 export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), "VITE_");
   const { viewerOrigin, appOrigin } = resolveOrigins(env, command);
+  const staging = appOrigin === "https://staging.viztracer.dev";
   const testSiteKey = "1x00000000000000000000AA";
   const siteKey = env.VITE_TURNSTILE_SITE_KEY?.trim();
   const allowTestKey = command === "serve" || env.VITE_ALLOW_TEST_TURNSTILE === "1";
@@ -30,7 +31,7 @@ export default defineConfig(({ mode, command }) => {
     plugins: [
       react(),
       tailwindcss(),
-      headersPlugin(viewerOrigin),
+      headersPlugin(viewerOrigin, staging),
       {
         name: "vt-app-origin",
         transformIndexHtml: {
@@ -40,6 +41,7 @@ export default defineConfig(({ mode, command }) => {
       },
     ],
     define: {
+      "import.meta.env.STAGING": JSON.stringify(staging),
       "import.meta.env.VITE_VIEWER_ORIGIN": JSON.stringify(viewerOrigin),
       "import.meta.env.VITE_TURNSTILE_SITE_KEY": JSON.stringify(siteKey || testSiteKey),
     },
