@@ -41,7 +41,7 @@ function cleanText(s: string, max: number): string {
     out += code < 0x20 || code === 0x7f || ch === "<" || ch === ">" ? " " : ch;
   }
   const t = out.replace(/\s+/g, " ").trim();
-  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+  return t.length > max ? `${t.slice(0, max - 3)}...` : t;
 }
 
 function formatDuration(ms: number): string {
@@ -101,7 +101,7 @@ export function createOgRoutes(): Hono<CoreEnv> {
         rewriter
           .on(OG_SELECTORS.title, {
             element(el) {
-              el.setInnerContent(`${title} · VizTracer`, { html: false });
+              el.setInnerContent(`${title} - VizTracer`, { html: false });
             },
           })
           .on(OG_SELECTORS.description, setContent(desc))
