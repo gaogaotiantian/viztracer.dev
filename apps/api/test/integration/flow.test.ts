@@ -42,8 +42,8 @@ describe("anonymous upload -> share -> ticket round trip (real app + real ticket
     expect(await viewerTickets().verify(viewTicket, "download")).toBeNull();
     expect(await viewerTickets().verify(downloadTicket, "view")).toBeNull();
 
-    // Flipping one signature character breaks verification (the viewer answers 403).
-    const tampered = `${viewTicket.slice(0, -1)}${viewTicket.endsWith("A") ? "B" : "A"}`;
+    // A and Q differ in the data bits of the final base64url character. A and B can differ only in padding.
+    const tampered = `${viewTicket.slice(0, -1)}${viewTicket.endsWith("A") ? "Q" : "A"}`;
     expect(await viewerTickets().verify(tampered, "view")).toBeNull();
   });
 
