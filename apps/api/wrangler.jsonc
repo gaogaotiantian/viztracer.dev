@@ -38,6 +38,9 @@
     "ADMIN_USER_IDS": "",
     "CF_ACCOUNT_ID": ""
   },
+  // Set ADMIN_USER_IDS separately for each deployed environment with
+  // pnpm --filter @vt/api exec wrangler secret put ADMIN_USER_IDS --env staging
+  // Use comma-separated users.id values from that environment. An unset secret grants no admin access.
   "env": {
     "staging": {
       "name": "vt-api-staging",
@@ -65,7 +68,6 @@
         "VIEWER_ORIGIN": "https://staging-viewer.viztracer.dev",
         "GUARDRAIL_MAX_STORAGE_GB": "5",
         "GUARDRAIL_MAX_DAILY_UPLOADS": "100",
-        "ADMIN_USER_IDS": "",
         "CF_ACCOUNT_ID": "<staging-account-id>"
       }
     },
@@ -95,7 +97,6 @@
         "VIEWER_ORIGIN": "https://viewer.viztracer.dev",
         "GUARDRAIL_MAX_STORAGE_GB": "100",
         "GUARDRAIL_MAX_DAILY_UPLOADS": "2000",
-        "ADMIN_USER_IDS": "",
         "CF_ACCOUNT_ID": "<production-account-id>"
       }
     }
