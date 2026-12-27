@@ -21,7 +21,7 @@ export function PrivacySettings({
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const id = useId();
-  const mode = anonymous ? "scrub" : options.mode;
+  const { mode } = options;
   const summary =
     mode === "unmodified"
       ? "Unmodified · private"
@@ -56,32 +56,40 @@ export function PrivacySettings({
     };
   }, [expanded, close]);
   useEffect(() => {
-    if (disabled && expanded) close();
-  }, [disabled, expanded, close]);
+    if ((anonymous || disabled) && expanded) close();
+  }, [anonymous, disabled, expanded, close]);
 
   return (
     <div className="relative border-t border-slate-100">
       <div className={TRACE_CARD_FOOTER_ROW}>
         <span className="flex min-w-0 flex-1 items-start gap-2 leading-relaxed">
           <ShieldIcon className="mt-0.5 h-4 w-4 shrink-0 text-teal-700" />
-          <span>{summary}</span>
+          <span>
+            {anonymous
+              ? "Anonymous uploads require scrubbing · Source stripped · Detected paths anonymized"
+              : summary}
+          </span>
         </span>
-        <button
-          ref={button}
-          type="button"
-          aria-expanded={expanded}
-          aria-controls={id}
-          aria-haspopup="dialog"
-          disabled={disabled}
-          data-testid="privacy-change"
-          onClick={() => (expanded ? close() : setExpanded(true))}
-          className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1.5 text-sm font-medium text-teal-800 transition-colors hover:bg-teal-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 disabled:opacity-50"
-        >
-          Change
-          <ChevronDownIcon className={`h-4 w-4 transition-transform ${expanded ? "rotate-180" : ""}`} />
-        </button>
+        {anonymous ? (
+          <LockedPrivacyChange />
+        ) : (
+          <button
+            ref={button}
+            type="button"
+            aria-expanded={expanded}
+            aria-controls={id}
+            aria-haspopup="dialog"
+            disabled={disabled}
+            data-testid="privacy-change"
+            onClick={() => (expanded ? close() : setExpanded(true))}
+            className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1.5 text-sm font-medium text-teal-800 transition-colors hover:bg-teal-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Change
+            <ChevronDownIcon className={`h-4 w-4 transition-transform ${expanded ? "rotate-180" : ""}`} />
+          </button>
+        )}
       </div>
-      {expanded && (
+      {expanded && !anonymous && (
         <div
           ref={panel}
           id={id}
@@ -91,18 +99,16 @@ export function PrivacySettings({
           className="relative z-30 mx-4 mb-4 space-y-4 rounded-xl bg-white p-4 text-sm shadow-lg ring-1 ring-slate-200 outline-none sm:absolute sm:top-full sm:right-4 sm:mx-0 sm:mt-2 sm:mb-0 sm:w-96 sm:p-5"
         >
           <SectionTitle id={`${id}-title`}>Privacy</SectionTitle>
-          {!anonymous && (
-            <Segmented
-              role="radio"
-              label="Upload privacy"
-              value={mode}
-              onChange={(next) => onChange({ ...options, mode: next })}
-              options={[
-                { value: "scrub", label: "Scrubbed", testId: "mode-scrub" },
-                { value: "unmodified", label: "Unmodified (private)", testId: "mode-unmodified" },
-              ]}
-            />
-          )}
+          <Segmented
+            role="radio"
+            label="Upload privacy"
+            value={mode}
+            onChange={(next) => onChange({ ...options, mode: next })}
+            options={[
+              { value: "scrub", label: "Scrubbed", testId: "mode-scrub" },
+              { value: "unmodified", label: "Unmodified (private)", testId: "mode-unmodified" },
+            ]}
+          />
           {mode === "unmodified" ? (
             <p className="leading-relaxed text-slate-600">The trace is uploaded as-is and kept private.</p>
           ) : (
@@ -125,17 +131,54 @@ export function PrivacySettings({
               />
             </div>
           )}
-          {anonymous && !options.stripSourceCode && (
-            <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm leading-relaxed text-amber-900">
-              Anyone with the link can read the source code.
-            </p>
-          )}
           <p className="border-t border-slate-100 pt-4 text-xs leading-relaxed text-slate-500">
             print/logging output and function arguments are never scrubbed.
           </p>
         </div>
       )}
     </div>
+  );
+}
+
+function LockedPrivacyChange() {
+  const id = useId();
+  const [visible, setVisible] = useState(false);
+  return (
+    <span
+      className="relative shrink-0"
+      onPointerEnter={() => setVisible(true)}
+      onPointerLeave={() => setVisible(false)}
+    >
+      <button
+        type="button"
+        data-testid="privacy-change"
+        aria-disabled="true"
+        aria-describedby={id}
+        onFocus={() => setVisible(true)}
+        onBlur={() => setVisible(false)}
+        onClick={(event) => {
+          event.currentTarget.focus();
+          setVisible(true);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") setVisible(false);
+        }}
+        className="inline-flex cursor-help items-center gap-1 rounded-md px-1.5 py-1.5 text-sm font-medium text-slate-500 focus-visible:outline-2 focus-visible:outline-teal-600"
+      >
+        Change
+        <ChevronDownIcon className="h-4 w-4" />
+      </button>
+      <span
+        id={id}
+        role="tooltip"
+        hidden={!visible}
+        className="absolute right-0 bottom-full z-30 w-60 max-w-[75vw] pb-2"
+      >
+        <span className="block rounded-lg bg-slate-900 px-3 py-2 text-sm leading-5 text-white shadow-lg">
+          Sign in for free to change privacy settings. Logs and function arguments are never scrubbed.
+        </span>
+      </span>
+    </span>
   );
 }
 

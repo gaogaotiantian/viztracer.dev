@@ -15,7 +15,7 @@ const MESSAGES: Record<ErrorCode, string> = {
   INVALID_TRACE_JSON: "The file does not look like a trace (expected a JSON object with traceEvents).",
   DECOMPRESSION_LIMIT_EXCEEDED: "This trace is larger than the limit for uncompressed traces.",
   UNSUPPORTED_VERSION_FOR_SCRUB:
-    "Scrubbing requires a trace from VizTracer 2.0.0 or newer (without legacy file_info). Upgrade VizTracer and re-record.",
+    "Scrubbing requires a trace from VizTracer 2.0.0 or newer. Upgrade VizTracer and re-record.",
   CHECKSUM_MISMATCH: "The upload was corrupted in transit. Please try again.",
   FILE_TOO_LARGE: "The compressed trace exceeds your upload size limit.",
   QUOTA_EXCEEDED: "You've reached your storage quota. Delete some traces and try again.",

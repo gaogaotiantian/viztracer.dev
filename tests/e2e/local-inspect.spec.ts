@@ -1,5 +1,6 @@
 // PLAN §17.1 E2E rows 1b, 2b, 3 (local /embed inspect). These depend on M4's /embed bridge.
 import { errors } from "@playwright/test";
+import { sessionCookieForApp } from "./support/api";
 import { e2eTrace } from "./support/fixture";
 import { VIEWER_ORIGIN } from "./support/stack";
 import { expect, test } from "./support/test";
@@ -47,16 +48,20 @@ test.describe("local zero-upload inspect (/embed)", () => {
     await expect(page.getByTestId("mode-view")).toHaveAttribute("aria-selected", "true");
   });
 
-  test("privacy is a dismissible popover and switching modes does not move the card", async ({ page }) => {
+  test("privacy is a dismissible popover and switching modes does not move the card", async ({
+    page,
+    context,
+  }) => {
+    await context.addCookies([sessionCookieForApp()]);
     await page.goto("/");
     const card = page.getByTestId("trace-card");
-    const uploadBox = await card.boundingBox();
     const trigger = page.getByTestId("privacy-change");
+    await expect(trigger).toBeEnabled();
+    const uploadBox = await card.boundingBox();
     await trigger.click();
     const privacy = page.getByRole("dialog", { name: "Privacy", exact: true });
     await expect(privacy).toBeVisible();
     await page.getByTestId("strip-source").uncheck();
-    await expect(privacy).toContainText("Anyone with the link can read the source code.");
     await page.keyboard.press("Escape");
     await expect(privacy).toBeHidden();
     await expect(trigger).toBeFocused();

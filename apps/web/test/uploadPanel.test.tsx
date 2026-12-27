@@ -65,9 +65,17 @@ function fakes() {
   };
   return { api, upload, scrubber };
 }
-function Harness({ me, deps }: { me: MeResponse; deps: UploadPanelDeps }) {
+function Harness({
+  me,
+  deps,
+  initialOptions,
+}: {
+  me: MeResponse;
+  deps: UploadPanelDeps;
+  initialOptions: typeof DEFAULT_PRIVACY_OPTIONS;
+}) {
   const [selected, setSelected] = useState<File | null>(file);
-  const [options, setOptions] = useState(DEFAULT_PRIVACY_OPTIONS);
+  const [options, setOptions] = useState(initialOptions);
   return (
     <UploadPanel
       file={selected}
@@ -82,7 +90,7 @@ function Harness({ me, deps }: { me: MeResponse; deps: UploadPanelDeps }) {
     />
   );
 }
-function render(me: MeResponse, deps: UploadPanelDeps) {
+function render(me: MeResponse, deps: UploadPanelDeps, initialOptions = DEFAULT_PRIVACY_OPTIONS) {
   return renderDataRouter([
     {
       path: "/",
@@ -91,7 +99,7 @@ function render(me: MeResponse, deps: UploadPanelDeps) {
           <Link to="/other" data-testid="navigate-away">
             Other page
           </Link>
-          <Harness me={me} deps={{ Turnstile, ...deps }} />
+          <Harness me={me} initialOptions={initialOptions} deps={{ Turnstile, ...deps }} />
         </>
       ),
     },
@@ -128,7 +136,9 @@ it("blocks unsupported anonymous traces before preparation or upload", async () 
     cancel() {},
   });
   view = await render(anonMe, { api, scrubber });
-  expect(view.byTestId("upgrade-prompt")?.textContent).toContain("VizTracer ≥ 2.0.0");
+  expect(view.byTestId("upgrade-prompt")?.textContent).toContain(
+    "Anonymous uploads require a trace recorded with VizTracer ≥ 2.0.0 for scrubbing.",
+  );
   expect(view.byTestId("upgrade-prompt")?.textContent).toContain("pip install -U viztracer");
   expect(scrubber.prepare).not.toHaveBeenCalled();
   expect(upload).not.toHaveBeenCalled();
@@ -227,9 +237,17 @@ it("explains the storage limit in MB", async () => {
   );
 });
 
-it("automatically uploads anonymously and preserves the share link and one-time delete token", async () => {
+it("overrides private settings for anonymous uploads and preserves the share link and delete token", async () => {
   const { api, upload, scrubber } = fakes();
-  view = await render(anonMe, { api, scrubber });
+  view = await render(
+    anonMe,
+    { api, scrubber },
+    {
+      mode: "unmodified",
+      stripSourceCode: false,
+      anonymize: false,
+    },
+  );
   expect(view.byTestId("upload-done")).not.toBeNull();
   expect((view.byTestId("share-url") as HTMLInputElement).value).toBe(result.shareUrl);
   expect((view.byTestId("delete-token") as HTMLInputElement).value).toBe("delete-once");

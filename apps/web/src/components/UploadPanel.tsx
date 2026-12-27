@@ -10,7 +10,12 @@ import { type ComponentType, useCallback, useEffect, useRef, useState } from "re
 import { useBlocker, useNavigate } from "react-router";
 import { api as defaultApi, errorMessage } from "../lib/api";
 import { formatBytes } from "../lib/format";
-import { ANONYMIZED_PREFIX, buildPrepareOptions, type PrivacyOptions } from "../lib/prepare";
+import {
+  ANONYMIZED_PREFIX,
+  buildPrepareOptions,
+  DEFAULT_PRIVACY_OPTIONS,
+  type PrivacyOptions,
+} from "../lib/prepare";
 import {
   getScrubberClient,
   type ScrubberClient,
@@ -135,7 +140,7 @@ export function UploadPanel({
       const operation = new AbortController();
       operationRef.current = operation;
       const isAnonymous = me.user === null;
-      const privacyMode = isAnonymous ? "scrub" : choices.mode;
+      const privacy = isAnonymous ? DEFAULT_PRIVACY_OPTIONS : choices;
       const signInMessage = `Sign in for free to upload traces up to ${formatBytes(TIER_LIMITS.free.maxRawBytes)}.`;
       try {
         const scrubber = deps.scrubber ?? getScrubberClient();
@@ -151,26 +156,27 @@ export function UploadPanel({
         const inspect: InspectResult = await inspection.promise;
         if (operation.signal.aborted) return;
         cancelRef.current = null;
-        if (!inspect.scrubSupported && privacyMode === "scrub") {
+        if (!inspect.scrubSupported && privacy.mode === "scrub") {
           setStage({
             kind: "error",
             unsupported: true,
             retryable: false,
-            message:
-              "Privacy scrubbing needs a trace recorded with VizTracer ≥ 2.0.0 (without legacy file_info).",
+            message: isAnonymous
+              ? "Anonymous uploads require a trace recorded with VizTracer ≥ 2.0.0 for scrubbing."
+              : "Privacy scrubbing requires the VizTracer ≥ 2.0.0 trace format.",
           });
           return;
         }
 
         const prepareOptions = buildPrepareOptions(
-          privacyMode,
-          choices.stripSourceCode,
-          choices.anonymize,
+          privacy.mode,
+          privacy.stripSourceCode,
+          privacy.anonymize,
           inspect.detectedPathPrefix,
         );
         setStage({
           kind: "working",
-          label: privacyMode === "scrub" ? "Scrubbing" : "Compressing",
+          label: privacy.mode === "scrub" ? "Scrubbing" : "Compressing",
           percent: 0,
         });
         const preparation = scrubber.prepare(target, prepareOptions, (phase, percent) => {
@@ -402,9 +408,6 @@ export function UploadPanel({
               <ErrorText>{stage.message}</ErrorText>
               {stage.unsupported && (
                 <p className="text-sm leading-relaxed text-slate-600">
-                  {anonymous
-                    ? "Anonymous uploads must be scrubbed. "
-                    : "Upgrade and re-record to scrub this trace, or upload it privately without changes. "}
                   Run{" "}
                   <code className="whitespace-nowrap rounded bg-slate-100 px-1.5 py-0.5">
                     pip install -U viztracer

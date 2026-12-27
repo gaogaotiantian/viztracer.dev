@@ -77,10 +77,10 @@ export function AboutPage() {
           <ShieldIcon className="h-6 w-6 text-teal-700" /> Privacy scrubbing
         </h2>
         <p className="leading-relaxed text-slate-600">
-          Traces from VizTracer ≥ 2.0.0 are scrubbed in your browser before upload. By default, embedded
-          source code is stripped and detected local paths are anonymized. Use “Change” under the drop area to
-          review these options before choosing a file. print/logging output and function arguments are not
-          scrubbed. Older traces can be viewed locally or uploaded unmodified to a private account.
+          Anonymous uploads require VizTracer ≥ 2.0.0. Your browser strips embedded source code and anonymizes
+          detected local paths before upload. Sign in for free to change these settings. Print output, logs
+          and function arguments are never scrubbed. Older traces can be viewed locally or uploaded unmodified
+          to a private account.
         </p>
       </section>
 
