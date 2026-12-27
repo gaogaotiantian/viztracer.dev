@@ -32,6 +32,7 @@ it("opens the header sign-in dialog with provider choices and working legal link
       ],
     },
   ]);
+  expect(view.container.querySelector('header a[href="/dashboard"]')).toBeNull();
   await click(view.container.querySelector('button[aria-haspopup="dialog"]'));
   const dialog = view.container.querySelector("dialog");
   expect(dialog?.textContent).toContain("keep traces private");
@@ -48,7 +49,7 @@ it("opens the header sign-in dialog with provider choices and working legal link
   expect(view.container.textContent).toContain("Privacy policy page");
 });
 
-it("opens the phone account menu, closes it on Escape and returns focus to its button", async () => {
+it("puts Dashboard first in both signed-in menus and restores focus on Escape", async () => {
   view = await renderDataRouter([
     {
       element: (
@@ -59,11 +60,13 @@ it("opens the phone account menu, closes it on Escape and returns focus to its b
       children: [{ path: "/", element: <p>Home</p> }],
     },
   ]);
+  const main = view.container.querySelector('nav[aria-label="Main"]');
+  expect(main?.querySelector("a")?.getAttribute("href")).toBe("/dashboard");
   const button = view.container.querySelector<HTMLButtonElement>('button[aria-label="Account menu"]');
   expect(button?.getAttribute("aria-expanded")).toBe("false");
   await click(button);
   const menu = view.container.querySelector('nav[aria-label="Account"]');
-  expect(menu?.textContent).toContain("Dashboard");
+  expect(menu?.querySelector("a")?.getAttribute("href")).toBe("/dashboard");
   expect(menu?.textContent).toContain("Sign out");
   await act(async () => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));

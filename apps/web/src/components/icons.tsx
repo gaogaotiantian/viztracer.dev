@@ -1,5 +1,16 @@
 type IconProps = { className?: string };
 
+export function DashboardIcon({ className }: IconProps) {
+  return (
+    <svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" fill="currentColor" className={className}>
+      <rect x="1" y="1" width="6" height="6" rx="1.25" />
+      <rect x="9" y="1" width="6" height="6" rx="1.25" />
+      <rect x="1" y="9" width="6" height="6" rx="1.25" />
+      <rect x="9" y="9" width="6" height="6" rx="1.25" />
+    </svg>
+  );
+}
+
 export function GitHubIcon({ className }: IconProps) {
   return (
     <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="currentColor" className={className}>
