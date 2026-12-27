@@ -99,7 +99,7 @@ export function ShareViewPage() {
           </Link>
           <span aria-hidden="true">·</span>
           <Link to="/legal/dmca" className={`whitespace-nowrap ${textLink}`}>
-            DMCA / Abuse
+            Copyright &amp; Abuse
           </Link>
         </span>
       </ViewerToolbar>

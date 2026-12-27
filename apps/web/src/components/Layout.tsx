@@ -131,7 +131,7 @@ export function Layout() {
             <Link to="/legal/terms">Terms</Link>
             <Link to="/legal/privacy">Privacy</Link>
             <Link to="/legal/aup">Acceptable Use</Link>
-            <Link to="/legal/dmca">DMCA / Abuse</Link>
+            <Link to="/legal/dmca">Copyright &amp; Abuse</Link>
             <a href={REPO_URL} target="_blank" rel="noreferrer noopener">
               GitHub
             </a>
