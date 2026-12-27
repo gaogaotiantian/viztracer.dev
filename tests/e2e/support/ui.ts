@@ -29,23 +29,10 @@ export async function dropTrace(page: Page, buffer: Buffer): Promise<void> {
   await expect(page.getByTestId("local-viewer-iframe")).toBeVisible();
 }
 
-/** Chooses privacy options before dropping a file for automatic upload. Returns the share URL. */
-export async function anonymousUpload(
-  page: Page,
-  buffer: Buffer,
-  opts: { strip: boolean; anonymize?: boolean },
-): Promise<string> {
+export async function anonymousUpload(page: Page, buffer: Buffer): Promise<string> {
   await page.goto("/");
   await page.getByTestId("mode-upload").click();
-  await page.getByTestId("privacy-change").click();
-  const strip = page.getByTestId("strip-source");
-  await expect(strip).toBeChecked();
-  if (!opts.strip) await strip.uncheck();
-  if (opts.anonymize !== undefined) {
-    const anonymize = page.getByTestId("anonymize-paths");
-    await expect(anonymize).toBeVisible();
-    await anonymize.setChecked(opts.anonymize);
-  }
+  await expect(page.getByTestId("privacy-change")).toBeDisabled();
   await page
     .getByTestId("dropzone-input")
     .setInputFiles({ name: "viztracer-e2e.json", mimeType: "application/json", buffer });

@@ -79,9 +79,7 @@ export async function prepareUpload(
     if (!inspect.scrubSupported) {
       throw new ScrubberError(
         "UNSUPPORTED_VERSION_FOR_SCRUB",
-        inspect.hasLegacyTopLevelKeys
-          ? "This trace contains legacy top-level file_info/viztracer_metadata keys and cannot be scrubbed. Re-record it with VizTracer >= 2.0.0."
-          : "Scrubbing needs a trace recorded by VizTracer >= 2.0.0. Upgrade VizTracer and re-record.",
+        "Scrubbing requires VizTracer 2.0.0 or newer. Upgrade VizTracer and record a new trace.",
       );
     }
     const anonymize = options.anonymizePathPrefix;

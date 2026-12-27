@@ -10,7 +10,7 @@ afterEach(() => {
   view = null;
 });
 
-function PrivacyHarness({ anonymous = true }: { anonymous?: boolean }) {
+function PrivacyHarness({ anonymous = false }: { anonymous?: boolean }) {
   const [options, setOptions] = useState(DEFAULT_PRIVACY_OPTIONS);
   return (
     <>
@@ -21,6 +21,18 @@ function PrivacyHarness({ anonymous = true }: { anonymous?: boolean }) {
     </>
   );
 }
+
+it("explains mandatory scrubbing and disables changes for anonymous uploads", async () => {
+  view = await render(<PrivacyHarness anonymous />);
+  const trigger = view.byTestId("privacy-change");
+  expect(trigger?.getAttribute("aria-disabled")).toBe("true");
+  await click(trigger);
+  expect(view.container.querySelector('[role="tooltip"]:not([hidden])')?.textContent).toContain(
+    "Sign in for free",
+  );
+  expect(view.container.querySelector('[role="dialog"]')).toBeNull();
+  expect(view.container.textContent).toContain("Anonymous uploads require scrubbing");
+});
 
 it("shows privacy switches in a dismissible popover and returns focus to its trigger", async () => {
   view = await render(<PrivacyHarness />);
@@ -33,7 +45,6 @@ it("shows privacy switches in a dismissible popover and returns focus to its tri
   expect(document.activeElement).toBe(panel);
   await click(view.byTestId("strip-source"));
   expect(view.container.textContent).toContain("source code kept");
-  expect(view.container.textContent).toContain("Anyone with the link can read the source code.");
   await act(async () => {
     panel?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   });
