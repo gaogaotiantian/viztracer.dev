@@ -14,7 +14,7 @@ export function SignInButtons({ callbackURL = "/dashboard" }: { callbackURL?: st
   const [error, setError] = useState<string | null>(null);
   return (
     <div className="space-y-3">
-      {PROVIDERS.map((provider) => {
+      {PROVIDERS.filter((provider) => provider.id !== "microsoft").map((provider) => {
         const Icon = PROVIDER_ICONS[provider.id];
         const colors =
           provider.id === "github"

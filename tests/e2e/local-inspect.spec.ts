@@ -34,7 +34,8 @@ test.describe("local zero-upload inspect (/embed)", () => {
     const signIn = page.getByRole("button", { name: "Sign in", exact: true });
     await signIn.click();
     const dialog = page.getByRole("dialog", { name: "Sign in" });
-    for (const provider of ["GitHub", "Google", "Microsoft"]) {
+    await expect(dialog.getByRole("button", { name: "Sign in with Microsoft" })).toHaveCount(0);
+    for (const provider of ["GitHub", "Google"]) {
       await expect(dialog.getByRole("button", { name: `Sign in with ${provider}` })).toBeVisible();
     }
     await page.keyboard.press("Escape");
