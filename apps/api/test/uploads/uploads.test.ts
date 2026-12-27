@@ -84,10 +84,29 @@ describe("registered upload", () => {
     for (let i = 0; i < 25; i++) await seedTrace(env.DB, { ownerId: uid });
     const t = makeUploadApp({ auth: userAuth({ id: uid }) });
     const res = await putUpload(t, await validTraceBytes());
-    expect([res.status, await errorCode(res)]).toEqual([403, "QUOTA_EXCEEDED"]);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({
+      error: {
+        code: "QUOTA_EXCEEDED",
+        message: "Trace limit reached (25 / 25 traces)",
+        details: { limit: "traces", used: 25, max: 25 },
+      },
+    });
     expect(await traceRows()).toHaveLength(25);
     expect(await r2Keys()).toEqual([]);
     expect(t.sink.events).toMatchObject([{ type: "upload_rejected", detail: "QUOTA_EXCEEDED" }]);
+  });
+
+  it("reports storage usage when the incoming upload exceeds the byte quota", async () => {
+    const max = TIER_LIMITS.free.maxTotalBytes ?? 0;
+    const used = max - 1;
+    const uid = await seedUser(env.DB);
+    await seedTrace(env.DB, { ownerId: uid, state: "pending", compressedBytes: used });
+    const res = await putUpload(makeUploadApp({ auth: userAuth({ id: uid }) }), await validTraceBytes());
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({
+      error: { code: "QUOTA_EXCEEDED", details: { limit: "storage", used, max } },
+    });
   });
 
   it("two parallel uploads racing the last quota slot: exactly one wins", async () => {

@@ -18,7 +18,6 @@ import {
   type QuotaDriftEntry,
   type ReserveAnonymousInput,
   type ReserveBase,
-  type ReserveFailureCode,
   type ReserveRegisteredInput,
   type ReserveResult,
   type RestoreResult,
@@ -118,27 +117,29 @@ export function createTraceRepo(db: D1Database, opts: RepoOptions = {}): TraceRe
       ...reserveParams(input, input.ownerId, null, maxBytes, maxCount),
     ).run();
     if (res.meta.changes === 1) return { ok: true };
-    return { ok: false, code: await diagnoseRegistered(input, maxBytes, maxCount) };
+    return diagnoseRegistered(input, maxBytes, maxCount);
   }
 
   async function diagnoseRegistered(
     input: ReserveRegisteredInput,
     maxBytes: number,
     maxCount: number,
-  ): Promise<ReserveFailureCode> {
+  ): Promise<Extract<ReserveResult, { ok: false }>> {
     const profile = await q("SELECT status FROM user_profiles WHERE user_id = ?1", input.ownerId).first<{
       status: string;
     }>();
-    if (profile?.status === "suspended") return "ACCOUNT_SUSPENDED";
+    if (profile?.status === "suspended") return { ok: false, code: "ACCOUNT_SUSPENDED" };
     // A missing profile means the user row is gone / being removed.
-    if (!profile || profile.status === "deleting") return "ACCOUNT_DELETING";
+    if (!profile || profile.status === "deleting") return { ok: false, code: "ACCOUNT_DELETING" };
     const usage = await q(
       "SELECT COALESCE(SUM(compressed_bytes), 0) AS bytes, COUNT(*) AS n FROM traces WHERE owner_id = ?1 AND state IN ('pending','active')",
       input.ownerId,
     ).first<{ bytes: number; n: number }>();
-    if (usage && (usage.bytes + input.compressedBytes > maxBytes || usage.n + 1 > maxCount))
-      return "QUOTA_EXCEEDED";
-    return "RATE_LIMITED";
+    if (usage && usage.n + 1 > maxCount)
+      return { ok: false, code: "QUOTA_EXCEEDED", limit: "traces", used: usage.n, max: maxCount };
+    if (usage && usage.bytes + input.compressedBytes > maxBytes)
+      return { ok: false, code: "QUOTA_EXCEEDED", limit: "storage", used: usage.bytes, max: maxBytes };
+    return { ok: false, code: "RATE_LIMITED" };
   }
 
   async function reservePendingAnonymous(input: ReserveAnonymousInput): Promise<ReserveResult> {

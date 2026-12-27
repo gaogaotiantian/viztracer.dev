@@ -120,7 +120,8 @@ describe("trace CRUD + isolation", () => {
     expect(body.downloadUrl.startsWith(`${VIEWER_ORIGIN}/dl/`)).toBe(true);
     expect(body.expiresAt).toBe(t.clock() + 300_000);
     const nowSec = Math.floor(t.clock() / 1000);
-    const view = await t.services.tickets.verify(body.viewUrl.split("/t/")[1] ?? "", "view", nowSec);
+    const viewTicket = body.viewUrl.split("/t/")[1]?.split("/")[0] ?? "";
+    const view = await t.services.tickets.verify(viewTicket, "view", nowSec);
     const dl = await t.services.tickets.verify(body.downloadUrl.split("/dl/")[1] ?? "", "download", nowSec);
     expect(view).toMatchObject({ tid: id, key: `traces/${id}.json.gz`, exp: nowSec + 300 });
     expect(dl?.fn).toBe("My_trace_v2_final");

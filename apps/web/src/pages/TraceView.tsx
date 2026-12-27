@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { RefreshIcon, TrashIcon } from "../components/icons";
 import { ShareModal } from "../components/ShareModal";
+import { TraceUnavailable } from "../components/TraceUnavailable";
 import { ActionButton, Button, ErrorText, Modal } from "../components/ui";
 import { ViewerIframe } from "../components/ViewerIframe";
 import { ViewerToolbar } from "../components/ViewerToolbar";
@@ -47,11 +48,7 @@ export function TraceViewPage() {
   }
 
   if (error && !trace)
-    return (
-      <div className="mx-auto max-w-3xl p-6">
-        <ErrorText>{error}</ErrorText>
-      </div>
-    );
+    return <TraceUnavailable error={error} backTo="/dashboard" backLabel="Back to dashboard" />;
   if (!trace || !ticket) return <div className="p-6 text-sm text-slate-500">Loading…</div>;
 
   return (

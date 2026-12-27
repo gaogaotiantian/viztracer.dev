@@ -84,10 +84,10 @@ export async function shareViewUrl(shareUrl: string): Promise<string> {
   return ((await res.json()) as { viewUrl: string }).viewUrl;
 }
 
-/** `/t/<ticket>` path inside a viewer URL (`…/perfetto/#!/?url=/t/<ticket>`). */
+/** Viewer trace path inside the Perfetto URL, including the neutral filename. */
 export function ticketPath(viewUrl: string): string {
   const target = new URLSearchParams(new URL(viewUrl).hash.split("?")[1] ?? "").get("url") ?? "";
-  if (!target.startsWith("/t/")) throw new Error(`no /t/ ticket in ${viewUrl}`);
+  if (!/^\/t\/[^/]+\/trace\.json\.gz$/.test(target)) throw new Error("invalid viewer trace path");
   return target;
 }
 

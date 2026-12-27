@@ -5,7 +5,7 @@ import { ErrorText } from "./ui";
 
 const FRAME_CLS = "h-full w-full border-0 bg-white";
 
-/** Hosted trace view: sandboxed iframe at `${VIEWER_ORIGIN}/perfetto/#!/?url=/t/<ticket>` (+ allowlisted params). */
+/** Hosted trace view: sandboxed iframe at `${VIEWER_ORIGIN}/perfetto/#!/?url=/t/<ticket>/trace.json.gz`. */
 export function ViewerIframe({ viewUrl, title }: { viewUrl: string; title: string }) {
   const src = useMemo(() => {
     try {

@@ -1,5 +1,6 @@
 import {
   type ApiClient,
+  ApiClientError,
   createApiClient,
   type MeResponse,
   type PrepareResult,
@@ -148,6 +149,82 @@ it("does not offer retry when the compressed trace is too large", async () => {
   expect(button("Sign in for free")).not.toBeNull();
   expect(button("Try again")).toBeNull();
   expect(upload).not.toHaveBeenCalled();
+});
+
+it("explains the anonymous daily upload cap and offers sign-in", async () => {
+  const { api, upload, scrubber } = fakes();
+  upload.mockRejectedValue(
+    new ApiClientError({ status: 429, code: "RATE_LIMITED", message: "Daily upload limit reached" }),
+  );
+  view = await render(anonMe, { api, scrubber });
+  expect(view.container.textContent).toContain("Anonymous uploads are limited to 3 per day.");
+  expect(view.container.textContent).toContain("Sign in for free to upload up to 15 traces a day.");
+  expect(button("Sign in for free")).not.toBeNull();
+  expect(button("Try again")).toBeNull();
+});
+
+it("explains the signed-in daily upload cap and UTC reset", async () => {
+  const { api, upload, scrubber } = fakes();
+  upload.mockRejectedValue(
+    new ApiClientError({ status: 429, code: "RATE_LIMITED", message: "Daily upload limit reached" }),
+  );
+  view = await render(userMe, { api, scrubber });
+  expect(view.container.textContent).toContain(
+    "You've used your 15 uploads for today (resets at 00:00 UTC).",
+  );
+  expect(button("Try again")).toBeNull();
+  expect(button("Sign in for free")).toBeNull();
+});
+
+it("distinguishes short-term rate limits from the daily cap", async () => {
+  const { api, upload, scrubber } = fakes();
+  upload.mockRejectedValue(
+    new ApiClientError({
+      status: 429,
+      code: "RATE_LIMITED",
+      message: "Rate limited",
+      details: { scope: "upload" },
+    }),
+  );
+  view = await render(anonMe, { api, scrubber });
+  expect(view.container.textContent).toContain(
+    "Too many uploads in a short time. Please wait a minute and try again.",
+  );
+  expect(button("Sign in for free")).toBeNull();
+  expect(button("Try again")).toBeNull();
+});
+
+it("explains the stored trace count limit", async () => {
+  const { api, upload, scrubber } = fakes();
+  upload.mockRejectedValue(
+    new ApiClientError({
+      status: 403,
+      code: "QUOTA_EXCEEDED",
+      message: "Trace limit reached (25 / 25 traces)",
+      details: { limit: "traces", used: 25, max: 25 },
+    }),
+  );
+  view = await render(userMe, { api, scrubber });
+  expect(view.container.textContent).toContain(
+    "You can keep up to 25 traces on the free tier (25 / 25 used). Delete some traces to upload more.",
+  );
+  expect(button("Try again")).toBeNull();
+});
+
+it("explains the storage limit in MB", async () => {
+  const { api, upload, scrubber } = fakes();
+  upload.mockRejectedValue(
+    new ApiClientError({
+      status: 403,
+      code: "QUOTA_EXCEEDED",
+      message: "Storage quota reached",
+      details: { limit: "storage", used: 480 * 1024 * 1024, max: 500 * 1024 * 1024 },
+    }),
+  );
+  view = await render(userMe, { api, scrubber });
+  expect(view.container.textContent).toContain(
+    "Storage limit reached (480 MB of 500 MB used). Delete some traces to upload more.",
+  );
 });
 
 it("automatically uploads anonymously and preserves the share link and one-time delete token", async () => {

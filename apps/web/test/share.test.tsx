@@ -1,7 +1,14 @@
-import { type ApiClient, createApiClient, type PatchTraceRequest, type TraceItem } from "@vt/contracts";
+import {
+  type ApiClient,
+  ApiClientError,
+  createApiClient,
+  type PatchTraceRequest,
+  type TraceItem,
+} from "@vt/contracts";
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ShareModal } from "../src/components/ShareModal";
+import { AnonDeleteModal } from "../src/pages/ShareView";
 import { traceItem } from "./fixtures";
 import { click, flush, type Rendered, render } from "./render";
 
@@ -19,6 +26,28 @@ function fakeApi(patches: PatchTraceRequest[]): ApiClient {
   };
   return client;
 }
+
+it("explains an anonymous delete token mismatch without claiming the link expired", async () => {
+  const client = fakeApi([]);
+  const deleteTrace = vi
+    .fn<ApiClient["deleteTrace"]>()
+    .mockRejectedValue(new ApiClientError({ status: 404, code: "NOT_FOUND", message: "Trace not found" }));
+  client.deleteTrace = deleteTrace;
+  view = await render(
+    <AnonDeleteModal traceId="trace-id" onClose={() => {}} onDeleted={() => {}} client={client} />,
+  );
+  const input = view.container.querySelector('input[aria-label="Delete token"]');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "incorrect");
+    input?.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click(view.container.querySelector('button[type="submit"]'));
+  expect(deleteTrace).toHaveBeenCalledWith("trace-id", { deleteToken: "incorrect" });
+  expect(view.container.textContent).toContain(
+    "That delete token doesn't match this trace, or the trace was already deleted.",
+  );
+  expect(view.container.textContent).not.toContain("may have expired");
+});
 
 describe("ShareModal", () => {
   it("warns before link-sharing a trace that contains source code", async () => {

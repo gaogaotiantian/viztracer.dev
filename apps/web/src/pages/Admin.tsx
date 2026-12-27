@@ -14,9 +14,17 @@ import {
 } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
 import { formatBytes, formatDate } from "../lib/format";
+import { useSession } from "../lib/session";
 
 type ReportStatus = AbuseReportView["status"];
 type GuardrailMode = AdminOverviewResponse["guardrail"]["mode"];
+type TopUserStatus = AdminOverviewResponse["topUsers"][number]["status"];
+
+const STATUS_TONE: Record<TopUserStatus, "ok" | "bad" | "neutral"> = {
+  active: "ok",
+  suspended: "bad",
+  deleting: "neutral",
+};
 
 function Stat({ label, value }: { label: string; value: string | number }) {
   return (
@@ -28,6 +36,7 @@ function Stat({ label, value }: { label: string; value: string | number }) {
 }
 
 export function AdminPage() {
+  const { me } = useSession();
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
   const [reports, setReports] = useState<AbuseReportView[]>([]);
   const [status, setStatus] = useState<ReportStatus>("open");
@@ -137,7 +146,8 @@ export function AdminPage() {
               {o.topUsers.map((u) => (
                 <tr key={u.userId} className="block border-t border-slate-100 py-2 sm:table-row sm:py-0">
                   <td className="block px-3 [overflow-wrap:anywhere] sm:table-cell sm:py-2">
-                    {u.email} <span className="font-mono text-xs text-slate-500">{u.userId}</span>
+                    {u.email} <span className="font-mono text-xs text-slate-500">{u.userId}</span>{" "}
+                    <Badge tone={STATUS_TONE[u.status]}>{u.status}</Badge>
                   </td>
                   <td className="inline-block px-3 whitespace-nowrap sm:table-cell sm:py-2">
                     {formatBytes(u.usedBytes)}
@@ -148,33 +158,37 @@ export function AdminPage() {
                   </td>
                   <td className="block px-3 pt-1 sm:table-cell sm:py-2">
                     <div className="flex flex-wrap gap-2 sm:justify-end">
-                      <Button
-                        size="sm"
-                        variant="danger-outline"
-                        onClick={() =>
-                          setAction({
-                            title: "Suspend user",
-                            target: `${u.email} (${u.userId})`,
-                            danger: true,
-                            run: (reason) => api.admin.suspendUser(u.userId, { suspended: true, reason }),
-                          })
-                        }
-                      >
-                        Suspend
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() =>
-                          setAction({
-                            title: "Unsuspend user",
-                            target: `${u.email} (${u.userId})`,
-                            run: (reason) => api.admin.suspendUser(u.userId, { suspended: false, reason }),
-                          })
-                        }
-                      >
-                        Unsuspend
-                      </Button>
+                      {u.status === "active" && u.userId !== me?.user?.id && (
+                        <Button
+                          size="sm"
+                          variant="danger-outline"
+                          onClick={() =>
+                            setAction({
+                              title: "Suspend user",
+                              target: `${u.email} (${u.userId})`,
+                              danger: true,
+                              run: (reason) => api.admin.suspendUser(u.userId, { suspended: true, reason }),
+                            })
+                          }
+                        >
+                          Suspend
+                        </Button>
+                      )}
+                      {u.status === "suspended" && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() =>
+                            setAction({
+                              title: "Unsuspend user",
+                              target: `${u.email} (${u.userId})`,
+                              run: (reason) => api.admin.suspendUser(u.userId, { suspended: false, reason }),
+                            })
+                          }
+                        >
+                          Unsuspend
+                        </Button>
+                      )}
                     </div>
                   </td>
                 </tr>

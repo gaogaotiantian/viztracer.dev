@@ -145,7 +145,8 @@ export function createUserRepo(db: D1Database): UserRepo {
          FROM traces WHERE state IN ('pending', 'active', 'quarantined')`,
       ),
       q(
-        `SELECT p.user_id AS user_id, u.email AS email, p.quota_used_bytes AS used, p.quota_trace_count AS n
+        `SELECT p.user_id AS user_id, u.email AS email, p.quota_used_bytes AS used, p.quota_trace_count AS n,
+                p.status AS status
          FROM user_profiles p JOIN users u ON u.id = p.user_id
          ORDER BY p.quota_used_bytes DESC, p.user_id LIMIT 20`,
       ),
@@ -174,6 +175,7 @@ export function createUserRepo(db: D1Database): UserRepo {
         email: String(r.email),
         usedBytes: Number(r.used),
         traceCount: Number(r.n),
+        status: String(r.status) as UserStatus,
       })),
     };
   }

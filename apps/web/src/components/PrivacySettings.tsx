@@ -25,7 +25,7 @@ export function PrivacySettings({
   const summary =
     mode === "unmodified"
       ? "Unmodified · private"
-      : `Scrubbed · source code ${options.stripSourceCode ? "stripped" : "kept"} · paths ${options.anonymize ? "anonymized" : "kept"}`;
+      : `${options.stripSourceCode || options.anonymize ? "Scrubbed" : "Not scrubbed"} · source code ${options.stripSourceCode ? "stripped" : "kept"} · paths ${options.anonymize ? "anonymized" : "kept"}`;
   const close = useCallback(() => {
     setExpanded(false);
     button.current?.focus({ preventScroll: true });

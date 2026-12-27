@@ -21,7 +21,7 @@ const MESSAGES: Record<ErrorCode, string> = {
   QUOTA_EXCEEDED: "You've reached your storage quota. Delete some traces and try again.",
   BLOCKED_HASH: "This content can't be uploaded.",
   TURNSTILE_FAILED: "Bot verification failed. Please retry the challenge.",
-  RATE_LIMITED: "Too many requests or daily upload limit reached. Please try again later.",
+  RATE_LIMITED: "Too many requests. Please try again later.",
   GUARDRAIL_ACTIVE: "New uploads are temporarily paused. Viewing and deleting still work.",
   INTERNAL_ERROR: "Something went wrong. Please try again.",
 };

@@ -29,19 +29,25 @@ export const anonMe: MeResponse = {
   usage: { usedBytes: 0, traceCount: 0, dailyUploadsUsed: 0 },
 };
 
-export const userMe: MeResponse = {
-  user: {
-    id: "user_1",
-    name: "Alice",
-    email: "alice@example.com",
-    image: null,
-    isAdmin: false,
-    status: "active",
-    tier: "free",
-  },
-  limits: TIER_LIMITS.free,
-  usage: { usedBytes: 0, traceCount: 0, dailyUploadsUsed: 0 },
-};
+function meWith(isAdmin: boolean): MeResponse {
+  return {
+    user: {
+      id: "user_1",
+      name: "Alice",
+      email: "alice@example.com",
+      image: null,
+      isAdmin,
+      status: "active",
+      tier: "free",
+    },
+    limits: TIER_LIMITS.free,
+    usage: { usedBytes: 0, traceCount: 0, dailyUploadsUsed: 0 },
+  };
+}
+
+export const userMe: MeResponse = meWith(false);
+
+export const adminMe: MeResponse = meWith(true);
 
 export function traceItem(overrides: Partial<TraceItem> = {}): TraceItem {
   return {

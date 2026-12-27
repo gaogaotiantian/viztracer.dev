@@ -116,14 +116,20 @@ export function createUploadRoutes() {
         });
       }
       if (!reserved.ok) {
-        throw reserved.code === "QUOTA_EXCEEDED"
-          ? new ApiError("QUOTA_EXCEEDED", "Storage quota reached")
-          : reserved.code === "RATE_LIMITED"
-            ? new ApiError("RATE_LIMITED", "Daily upload limit reached")
-            : new ApiError(
-                reserved.code,
-                reserved.code === "ACCOUNT_DELETING" ? "Account is being deleted" : "Account is suspended",
-              );
+        if (reserved.code === "QUOTA_EXCEEDED") {
+          const { limit, used, max } = reserved;
+          const message =
+            limit === "traces"
+              ? `Trace limit reached (${used} / ${max} traces)`
+              : `Storage quota reached (${used} / ${max} bytes)`;
+          throw new ApiError("QUOTA_EXCEEDED", message, { limit, used, max });
+        }
+        throw reserved.code === "RATE_LIMITED"
+          ? new ApiError("RATE_LIMITED", "Daily upload limit reached")
+          : new ApiError(
+              reserved.code,
+              reserved.code === "ACCOUNT_DELETING" ? "Account is being deleted" : "Account is suspended",
+            );
       }
 
       // ---- 3. Stream validation + R2 put (early abort) ----

@@ -9,3 +9,5 @@ export const TURNSTILE_SITE_KEY: string = import.meta.env.VITE_TURNSTILE_SITE_KE
 
 export const VIZTRACER_URL = "https://github.com/gaogaotiantian/viztracer";
 export const REPO_URL = "https://github.com/gaogaotiantian/viztracer.dev";
+
+export const ABUSE_EMAIL = "abuse@viztracer.dev";

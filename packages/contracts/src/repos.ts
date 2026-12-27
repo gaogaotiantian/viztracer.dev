@@ -119,7 +119,10 @@ export interface ReserveAnonymousInput extends ReserveBase {
 }
 
 export type ReserveFailureCode = "ACCOUNT_SUSPENDED" | "ACCOUNT_DELETING" | "QUOTA_EXCEEDED" | "RATE_LIMITED";
-export type ReserveResult = { ok: true } | { ok: false; code: ReserveFailureCode };
+export type ReserveResult =
+  | { ok: true }
+  | { ok: false; code: "QUOTA_EXCEEDED"; limit: "traces" | "storage"; used: number; max: number }
+  | { ok: false; code: Exclude<ReserveFailureCode, "QUOTA_EXCEEDED"> };
 
 export interface ActivatePendingInput {
   id: string;
@@ -284,7 +287,7 @@ export interface AdminRollups {
   users: { total: number; new24h: number; new7d: number; new30d: number };
   traces: { active: number; pending: number; quarantined: number; pendingPurge: number };
   storage: { totalBytes: number; anonBytes: number; registeredBytes: number };
-  topUsers: { userId: string; email: string; usedBytes: number; traceCount: number }[];
+  topUsers: { userId: string; email: string; usedBytes: number; traceCount: number; status: UserStatus }[];
 }
 
 export interface UserRepo {
@@ -375,7 +378,7 @@ export interface ModerationRepo {
     resolvedBy: string;
     now: number;
   }): Promise<boolean>;
-  /** Resolve every `open` report of a trace (quarantine / takedown). Returns count. */
+  /** Resolve a trace's `open` and `quarantined` reports (quarantine / restore / takedown) to `status`. Returns count. */
   resolveReportsForTrace(input: {
     traceId: string;
     status: Exclude<ReportStatus, "open">;

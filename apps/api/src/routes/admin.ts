@@ -170,6 +170,13 @@ export function createAdminRoutes(): Hono<CoreEnv> {
         obs.log("warn", "restore_old_delete_failed", { traceId: id, error: errMsg(e) }),
       );
     }
+    // Restoring means the admin judged the trace fine, so its quarantined reports are dismissed.
+    await moderation.resolveReportsForTrace({
+      traceId: id,
+      status: "dismissed",
+      resolvedBy: adminId,
+      now: now(),
+    });
     await moderation.appendAuditLog({
       adminId,
       action: "restore",

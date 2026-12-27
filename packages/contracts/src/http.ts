@@ -98,9 +98,11 @@ export const apiPaths = {
   adminGuardrail: () => "/api/v1/admin/guardrail",
 } as const;
 
+const VIEW_TRACE_FILENAME = "trace.json.gz";
+
 /** Viewer-origin routes (PLAN §14.3). */
 export const VIEWER_ROUTE_PATTERNS = {
-  view: "/t/:ticket",
+  view: `/t/:ticket/${VIEW_TRACE_FILENAME}`,
   download: "/dl/:ticket",
   embed: "/embed",
   embedScript: "/embed.js",
@@ -108,7 +110,7 @@ export const VIEWER_ROUTE_PATTERNS = {
 } as const;
 
 export const viewerPaths = {
-  view: (ticket: string) => `/t/${e(ticket)}`,
+  view: (ticket: string) => `/t/${e(ticket)}/${VIEW_TRACE_FILENAME}`,
   download: (ticket: string) => `/dl/${e(ticket)}`,
   embed: () => "/embed",
   perfetto: () => "/perfetto/",
@@ -120,7 +122,7 @@ export const appPaths = {
   share: (shareToken: string) => `/s/${e(shareToken)}`,
 } as const;
 
-/** Iframe `src` that makes Perfetto fetch `/t/<ticket>` from the same viewer origin. */
+/** Iframe `src` that makes Perfetto fetch `/t/<ticket>/trace.json.gz` from the same viewer origin. */
 export function buildViewUrl(viewerOrigin: string, ticket: string): string {
   return `${viewerOrigin}/perfetto/#!/?url=${viewerPaths.view(ticket)}`;
 }

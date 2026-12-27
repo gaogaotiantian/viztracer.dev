@@ -1,5 +1,44 @@
 import { describe, expect, it } from "vitest";
-import { appCsp, assertOrigin, buildHeadersFile } from "../headers";
+import { appCsp, assertOrigin, buildHeadersFile, resolveOrigins } from "../headers";
+
+describe("Vite origins", () => {
+  it("requires both origins for builds", () => {
+    expect(() => resolveOrigins({}, "build")).toThrow("VITE_APP_ORIGIN, VITE_VIEWER_ORIGIN required");
+    expect(() => resolveOrigins({ VITE_APP_ORIGIN: "", VITE_VIEWER_ORIGIN: "" }, "build")).toThrow(
+      "VITE_APP_ORIGIN, VITE_VIEWER_ORIGIN required",
+    );
+    expect(() => resolveOrigins({ VITE_APP_ORIGIN: "https://app.example.com" }, "build")).toThrow(
+      "VITE_VIEWER_ORIGIN required",
+    );
+    expect(() => resolveOrigins({ VITE_VIEWER_ORIGIN: "https://viewer.example.com" }, "build")).toThrow(
+      "VITE_APP_ORIGIN required",
+    );
+  });
+
+  it("uses localhost origins for the dev server", () => {
+    expect(resolveOrigins({}, "serve")).toEqual({
+      appOrigin: "http://localhost:8787",
+      viewerOrigin: "http://localhost:8788",
+    });
+  });
+
+  it("validates both configured origins", () => {
+    const env = {
+      VITE_APP_ORIGIN: "https://app.example.com",
+      VITE_VIEWER_ORIGIN: "https://viewer.example.com",
+    };
+    expect(resolveOrigins(env, "build")).toEqual({
+      appOrigin: env.VITE_APP_ORIGIN,
+      viewerOrigin: env.VITE_VIEWER_ORIGIN,
+    });
+    expect(() =>
+      resolveOrigins({ ...env, VITE_APP_ORIGIN: "https://app.example.com/path" }, "build"),
+    ).toThrow("VITE_APP_ORIGIN");
+    expect(() =>
+      resolveOrigins({ ...env, VITE_VIEWER_ORIGIN: "https://viewer.example.com/" }, "build"),
+    ).toThrow("VITE_VIEWER_ORIGIN");
+  });
+});
 
 describe("_headers generation", () => {
   it("emits the app security headers with the env-specific viewer frame-src", () => {
@@ -22,5 +61,11 @@ describe("_headers generation", () => {
     expect(() => assertOrigin("javascript:alert(1)")).toThrow();
     expect(() => buildHeadersFile("viewer.example.com")).toThrow();
     expect(assertOrigin("http://localhost:8788")).toBe("http://localhost:8788");
+    expect(assertOrigin("https://staging.example.com", "VITE_APP_ORIGIN")).toBe(
+      "https://staging.example.com",
+    );
+    expect(() => assertOrigin("https://staging.example.com/path", "VITE_APP_ORIGIN")).toThrow(
+      "VITE_APP_ORIGIN",
+    );
   });
 });
