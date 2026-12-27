@@ -90,7 +90,7 @@ it("shows both contract-defined tiers on How it works without a session", async 
       (element) => element.textContent === label,
     );
     const column = heading?.parentElement;
-    expect(column?.textContent).toContain(`${formatBytes(limits.maxCompressedBytes)} per upload`);
+    expect(column?.textContent).toContain(`Traces up to ${formatBytes(limits.maxRawBytes)} uncompressed`);
     expect(column?.textContent).toContain(`${limits.retentionDays}-day`);
   }
   expect(view.container.textContent).toContain(`up to ${TIER_LIMITS.free.maxStoredTraces} traces`);

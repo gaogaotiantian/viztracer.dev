@@ -35,7 +35,12 @@ export function AboutPage() {
               <li>Private by default</li>
               <li>Dashboard · up to {account.maxStoredTraces} traces</li>
               <li>Optional privacy scrubbing</li>
-              <li>{formatBytes(account.maxCompressedBytes)} per upload</li>
+              <li>
+                Traces up to {formatBytes(account.maxRawBytes)} uncompressed
+                <span className="block text-xs">
+                  {formatBytes(account.maxCompressedBytes)} compressed limit
+                </span>
+              </li>
               <li>{account.retentionDays}-day retention</li>
             </ul>
           </div>
@@ -45,7 +50,12 @@ export function AboutPage() {
               <li>Link-shared: anyone with the link can view</li>
               <li>No account needed</li>
               <li>Privacy scrubbing required</li>
-              <li>{formatBytes(anonymous.maxCompressedBytes)} per upload</li>
+              <li>
+                Traces up to {formatBytes(anonymous.maxRawBytes)} uncompressed
+                <span className="block text-xs">
+                  {formatBytes(anonymous.maxCompressedBytes)} compressed limit
+                </span>
+              </li>
               <li>{anonymous.retentionDays}-day expiry</li>
             </ul>
           </div>

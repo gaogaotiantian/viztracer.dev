@@ -1,6 +1,6 @@
 export type TierId = "anonymous" | "free"; // Additive 'pro' | 'power' arrive in v1.1 (Appendix A)
 
-export const MAX_DECOMPRESSED_BYTES_V1 = 512 * 1024 * 1024; // 512 MiB consistent client & server cap in v1.0
+export const MAX_DECOMPRESSED_BYTES_V1 = 512 * 1024 * 1024; // Absolute v1.0 safety ceiling; uploads use the lower tier raw limit
 export const WASM_WARN_COMPRESSED_BYTES = 60 * 1024 * 1024;
 export const WASM_WARN_RAW_BYTES = 500 * 1024 * 1024;
 export const TICKET_TTL_SECONDS = 300; // 5-minute revocation SLA
@@ -12,6 +12,8 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
 export const CRON_BATCH_SIZE = 50;
 
 export interface TierLimits {
+  /** Maximum raw (uncompressed) trace size, never above MAX_DECOMPRESSED_BYTES_V1. */
+  readonly maxRawBytes: number;
   readonly maxCompressedBytes: number;
   readonly maxUploadsPerDay: number;
   readonly maxStoredTraces: number | null;
@@ -24,6 +26,7 @@ export interface TierLimits {
 
 export const TIER_LIMITS: Record<TierId, TierLimits> = {
   anonymous: {
+    maxRawBytes: 50 * 1024 * 1024,
     maxCompressedBytes: 10 * 1024 * 1024, // 10 MiB
     maxUploadsPerDay: 3,
     maxStoredTraces: null,
@@ -34,6 +37,7 @@ export const TIER_LIMITS: Record<TierId, TierLimits> = {
     canExtendExpiry: false,
   },
   free: {
+    maxRawBytes: 200 * 1024 * 1024,
     maxCompressedBytes: 25 * 1024 * 1024, // 25 MiB
     maxUploadsPerDay: 15,
     maxStoredTraces: 25,

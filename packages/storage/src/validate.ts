@@ -2,7 +2,7 @@
 import { ApiError, MAX_DECOMPRESSED_BYTES_V1 } from "@vt/contracts";
 
 export interface TraceValidatorOptions {
-  /** Maximum decompressed size. Default `MAX_DECOMPRESSED_BYTES_V1` (512 MiB). */
+  /** Tier raw upload limit, bounded by the absolute `MAX_DECOMPRESSED_BYTES_V1` safety ceiling. */
   maxDecompressedBytes?: number;
   /** How many decompressed bytes may be inspected for the opening `{` + `"traceEvents"`. Default 4096. */
   prefixBytes?: number;
@@ -16,7 +16,10 @@ export class ByteLimitTransformStream extends TransformStream<Uint8Array, Uint8A
       transform(chunk, controller) {
         total += chunk.byteLength;
         if (total > max) {
-          throw new ApiError("DECOMPRESSION_LIMIT_EXCEEDED", `Decompressed trace exceeds ${max} bytes`);
+          throw new ApiError(
+            "DECOMPRESSION_LIMIT_EXCEEDED",
+            `This trace is larger than the ${max / (1024 * 1024)} MB limit for uncompressed traces.`,
+          );
         }
         controller.enqueue(chunk);
       },
@@ -68,7 +71,7 @@ export interface TraceGzipValidator {
 }
 
 export function createTraceGzipValidator(opts: TraceValidatorOptions = {}): TraceGzipValidator {
-  const max = opts.maxDecompressedBytes ?? MAX_DECOMPRESSED_BYTES_V1;
+  const max = Math.min(opts.maxDecompressedBytes ?? MAX_DECOMPRESSED_BYTES_V1, MAX_DECOMPRESSED_BYTES_V1);
   const prefixLimit = opts.prefixBytes ?? 4096;
 
   return {

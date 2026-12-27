@@ -13,8 +13,7 @@ const MESSAGES: Record<ErrorCode, string> = {
   VALIDATION_ERROR: "Some input was invalid.",
   INVALID_GZIP: "The file is not a valid gzip archive.",
   INVALID_TRACE_JSON: "The file does not look like a trace (expected a JSON object with traceEvents).",
-  DECOMPRESSION_LIMIT_EXCEEDED:
-    "The trace is larger than 512 MiB uncompressed, which this version cannot process.",
+  DECOMPRESSION_LIMIT_EXCEEDED: "This trace is larger than the limit for uncompressed traces.",
   UNSUPPORTED_VERSION_FOR_SCRUB:
     "Scrubbing requires a trace from VizTracer 2.0.0 or newer (without legacy file_info). Upgrade VizTracer and re-record.",
   CHECKSUM_MISMATCH: "The upload was corrupted in transit. Please try again.",
@@ -34,6 +33,7 @@ export function messageForCode(code: ErrorCode): string {
 /** Human-friendly message for any thrown value (API envelope, scrubber error, or generic Error). */
 export function errorMessage(err: unknown): string {
   if (err instanceof ApiClientError) {
+    if (err.code === "DECOMPRESSION_LIMIT_EXCEEDED" && err.message !== err.code) return err.message;
     if (err.code === "VALIDATION_ERROR" && err.message && err.message !== err.code) {
       return `${MESSAGES.VALIDATION_ERROR} (${err.message})`;
     }

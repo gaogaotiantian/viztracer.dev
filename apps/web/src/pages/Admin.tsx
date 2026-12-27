@@ -417,7 +417,7 @@ function GuardrailForm({
         </select>
       </label>
       <label>
-        <span className="mb-1 block text-sm font-medium">Max storage (GiB)</span>
+        <span className="mb-1 block text-sm font-medium">Max storage (GB)</span>
         <input value={gb} onChange={(e) => setGb(e.currentTarget.value)} className={`w-32 ${FIELD_SM}`} />
       </label>
       <label>
