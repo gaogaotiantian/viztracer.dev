@@ -41,7 +41,7 @@ const PAGES: Record<string, { title: string; body: () => ReactNode }> = {
           free-form strings (prints, logs, arguments) are uploaded as-is.
         </p>
         <p>
-          <strong>Accounts.</strong> Sign-in uses GitHub, Google or Microsoft OAuth. We keep your name, email
+          <strong>Accounts.</strong> We offer sign-in through GitHub or Google OAuth. We keep your name, email
           and avatar URL. We do not store OAuth access or refresh tokens. A single session cookie,{" "}
           <code>__Host-vt_session</code>, is set on this site only and never on the viewer domain.
         </p>

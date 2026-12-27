@@ -36,7 +36,8 @@ it("opens the header sign-in dialog with provider choices and working legal link
   await click(view.container.querySelector('button[aria-haspopup="dialog"]'));
   const dialog = view.container.querySelector("dialog");
   expect(dialog?.textContent).toContain("keep traces private");
-  for (const provider of ["GitHub", "Google", "Microsoft"]) {
+  expect(dialog?.querySelector('[data-testid="sign-in-microsoft"]')).toBeNull();
+  for (const provider of ["GitHub", "Google"]) {
     const button = Array.from(dialog?.querySelectorAll("button") ?? []).find(
       (element) => element.textContent === `Sign in with ${provider}`,
     );
