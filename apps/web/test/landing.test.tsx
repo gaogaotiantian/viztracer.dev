@@ -114,3 +114,15 @@ it("links from How it works to the public plan comparison and sign-in dialog", a
   await click(view.container.querySelector('main button[aria-haspopup="dialog"]'));
   expect(view.container.querySelector("dialog")).not.toBeNull();
 });
+
+it("explains when a sign-in provider has not been configured", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    Response.json({ code: "PROVIDER_NOT_FOUND" }, { status: 404 }),
+  );
+  view = await render(<SignInButtons />);
+  await click(view.byTestId("sign-in-github"));
+  await flush();
+  expect(view.container.querySelector('[role="alert"]')?.textContent).toBe(
+    "GitHub sign-in hasn't been set up on this site yet.",
+  );
+});
