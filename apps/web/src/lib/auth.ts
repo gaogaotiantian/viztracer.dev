@@ -15,6 +15,13 @@ export async function signIn(provider: OAuthProvider, callbackURL = "/dashboard"
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ provider, callbackURL }),
   });
+  if (res.status === 404) {
+    const error: unknown = await res.json().catch(() => null);
+    if (error && typeof error === "object" && "code" in error && error.code === "PROVIDER_NOT_FOUND") {
+      const label = PROVIDERS.find((item) => item.id === provider)?.label ?? provider;
+      throw new Error(`${label} sign-in hasn't been set up on this site yet.`);
+    }
+  }
   if (!res.ok) throw new Error(`Sign-in failed (HTTP ${res.status})`);
   const body: unknown = await res.json();
   const url = typeof body === "object" && body !== null && "url" in body ? body.url : null;

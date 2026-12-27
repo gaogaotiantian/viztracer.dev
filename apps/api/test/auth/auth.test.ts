@@ -240,3 +240,23 @@ describe("DELETE /api/v1/me", () => {
     expect((await t.request("/api/v1/me", { method: "DELETE" })).status).toBe(401);
   });
 });
+
+it("disables incomplete OAuth providers while configured providers still redirect", async () => {
+  const auth = createAuth({ ...(env as unknown as AppEnv), GITHUB_CLIENT_SECRET: "", GOOGLE_CLIENT_ID: "" });
+  const start = (provider: string) =>
+    auth.handler(
+      new Request(`${env.APP_ORIGIN}/api/auth/sign-in/social`, {
+        method: "POST",
+        headers: { Origin: env.APP_ORIGIN, "Content-Type": "application/json" },
+        body: JSON.stringify({ provider, callbackURL: "/dashboard" }),
+      }),
+    );
+  for (const provider of ["github", "google"]) {
+    const response = await start(provider);
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({ code: "PROVIDER_NOT_FOUND" });
+  }
+  const response = await start("microsoft");
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ url: expect.stringContaining("login.microsoftonline.com") });
+});
