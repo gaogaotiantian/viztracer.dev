@@ -29,14 +29,14 @@ test("pages open at the top with their own title, and Back restores the scroll p
   await page.setViewportSize({ width: 800, height: 300 });
   await page.goto("/about");
   await expect(page).toHaveTitle("How it works - viztracer.dev");
-  await page.evaluate(() => window.scrollTo(0, 200));
+  await page.evaluate("window.scrollTo(0, 200)");
   // A Playwright click may scroll first and change the position being tested.
-  await page.getByRole("link", { name: "Compare plans" }).evaluate((link: HTMLElement) => link.click());
+  await page.getByRole("link", { name: "Compare plans" }).dispatchEvent("click");
   await expect(page).toHaveTitle("Plans and limits - viztracer.dev");
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  await expect.poll(() => page.evaluate("window.scrollY")).toBe(0);
   await page.goBack();
   await expect(page).toHaveTitle("How it works - viztracer.dev");
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(200);
+  await expect.poll(() => page.evaluate("window.scrollY")).toBe(200);
   await page.getByRole("link", { name: "viztracer.dev", exact: true }).click();
   await expect(page).toHaveTitle("viztracer.dev - view & share VizTracer traces");
   await page.goto("/no-such-page");
