@@ -8,6 +8,9 @@ import {
   AdminOverviewResponseSchema,
   type AdminReportsResponse,
   AdminReportsResponseSchema,
+  type CreateApiTokenRequestInput,
+  type CreateApiTokenResponse,
+  CreateApiTokenResponseSchema,
   type CreateReportRequestInput,
   type CreateReportResponse,
   CreateReportResponseSchema,
@@ -17,6 +20,8 @@ import {
   type GuardrailUpdateRequest,
   type GuardrailUpdateResponse,
   GuardrailUpdateResponseSchema,
+  type ListApiTokensResponse,
+  ListApiTokensResponseSchema,
   type ListReportsQueryInput,
   type ListTracesQueryInput,
   type ListTracesResponse,
@@ -88,6 +93,11 @@ export interface UploadInput {
 export interface ApiClient {
   me(): Promise<MeResponse>;
   deleteMe(): Promise<void>;
+  /** Personal Access Tokens: browser session only (a token can never manage tokens). */
+  /** `userId` is the account the page shows; the server refuses (403, `details.reason: "account_mismatch"`) if the session is another account's. */
+  listTokens(userId: string): Promise<ListApiTokensResponse>;
+  createToken(body: CreateApiTokenRequestInput): Promise<CreateApiTokenResponse>;
+  deleteToken(userId: string, id: string): Promise<void>;
   upload(input: UploadInput): Promise<UploadResponse>;
   listTraces(query?: ListTracesQueryInput): Promise<ListTracesResponse>;
   getTrace(id: string): Promise<GetTraceResponse>;
@@ -189,6 +199,11 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
   return {
     me: () => json(MeResponseSchema, "GET", apiPaths.me()),
     deleteMe: () => empty("DELETE", apiPaths.me()),
+    listTokens: (userId) =>
+      json(ListApiTokensResponseSchema, "GET", `${apiPaths.tokens()}?userId=${encodeURIComponent(userId)}`),
+    createToken: (body) => json(CreateApiTokenResponseSchema, "POST", apiPaths.tokens(), body),
+    deleteToken: (userId, id) =>
+      empty("DELETE", `${apiPaths.token(id)}?userId=${encodeURIComponent(userId)}`),
     async upload(input) {
       const headers: Record<string, string> = {
         "Content-Type": UPLOAD_CONTENT_TYPE,

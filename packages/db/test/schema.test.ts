@@ -15,6 +15,7 @@ describe("migrated schema matches PLAN §13.1", () => {
       [
         "abuse_reports",
         "accounts",
+        "api_tokens",
         "blocked_hashes",
         "daily_upload_counters",
         "hourly_report_counters",

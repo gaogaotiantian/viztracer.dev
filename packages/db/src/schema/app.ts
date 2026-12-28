@@ -163,6 +163,25 @@ export const moderationAuditLog = sqliteTable(
   ],
 );
 
+// Personal Access Tokens for the CLI (PLAN §14.5). Revoking a token deletes its row; the secret is never stored.
+export const apiTokens = sqliteTable(
+  "api_tokens",
+  {
+    id: text("id").primaryKey(), // tok_<ulid>
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    tokenHash: text("token_hash").notNull().unique(), // SHA-256 hex of the full `vt_pat_…` secret
+    tokenHint: text("token_hint").notNull(), // last 4 characters, display only
+    scopesJson: text("scopes_json").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+    lastUsedAt: integer("last_used_at"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [index("idx_api_tokens_user").on(t.userId, sql`${t.createdAt} DESC`)],
+);
+
 export const systemConfig = sqliteTable("system_config", {
   key: text("key").primaryKey(),
   valueJson: text("value_json").notNull(),

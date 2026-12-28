@@ -95,6 +95,7 @@ describe("/s/:token through the real app", () => {
   it("HTMLRewriter escapes a hostile title in OG tags; unknown tokens get the generic page", async () => {
     const token = "WiringShareToken00001";
     await seedTrace(env.DB, {
+      createdAt: Date.now(), // the real app uses the real clock; the seed default is a fixed date that expires
       visibility: "unlisted_link",
       shareToken: token,
       title: `"><script>alert(1)</script>`,

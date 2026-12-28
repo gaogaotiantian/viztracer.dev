@@ -4,6 +4,7 @@ import {
   ApiErrorSchema,
   base64UrlDecode,
   base64UrlEncode,
+  CreateApiTokenRequestSchema,
   compareSemver,
   createApiClient,
   decodeUploadMeta,
@@ -54,6 +55,27 @@ describe("schemas", () => {
         summary: { eventCount: 500_000_001 },
       }).success,
     ).toBe(false);
+  });
+
+  it("access token names reject control and text-direction characters but keep ordinary unicode", () => {
+    const parse = (name: string) =>
+      CreateApiTokenRequestSchema.safeParse({ userId: "user_1", name, scopes: ["traces:read"] });
+    expect(parse("  CI – büro 😀 ")).toMatchObject({
+      success: true,
+      data: { name: "CI – büro 😀", expiresInDays: 90 },
+    });
+    for (const bad of [
+      "a\u001b[31mb",
+      "a\tb",
+      "a\nb",
+      "a\u0000b",
+      "\u202Eevil",
+      "a\u2066b",
+      "a\u200Fb",
+      "a\u2028b",
+    ]) {
+      expect(parse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
   });
 
   it("coerces list query and caps limit", () => {

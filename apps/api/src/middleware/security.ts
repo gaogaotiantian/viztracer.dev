@@ -51,6 +51,9 @@ const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 /**
  * Strict CSRF guard for every mutating `/api/v1/*` request (PLAN §14.1):
  * 1. `Origin` must equal `APP_ORIGIN` exactly (blocks same-site `viewer.<domain>` POSTs, even body-less ones).
+ *    Only a request authenticated by a Personal Access Token may omit `Origin` (PLAN §14.5): the token is not an
+ *    ambient credential, and a browser cannot attach `Authorization` cross-origin (the API answers no CORS preflight).
+ *    A present, foreign `Origin` is rejected even with a token. Must therefore run after `authContext()`.
  * 2. Requests carrying a body must use `application/json`, except `PUT /api/v1/uploads` which must be
  *    `application/gzip`. Body-less DELETE / POST (e.g. share/rotate) need no Content-Type.
  */
@@ -58,7 +61,9 @@ export function csrfGuard(): MiddlewareHandler<Env> {
   return async (c, next) => {
     const method = c.req.method.toUpperCase();
     if (!MUTATING.has(method)) return next();
-    if (c.req.header("Origin") !== c.env.APP_ORIGIN) {
+    const origin = c.req.header("Origin");
+    const tokenWithoutOrigin = origin === undefined && c.var.auth.token !== null;
+    if (origin !== c.env.APP_ORIGIN && !tokenWithoutOrigin) {
       throw new ApiError("INVALID_ORIGIN", "Cross-origin request rejected");
     }
     const path = new URL(c.req.url).pathname;

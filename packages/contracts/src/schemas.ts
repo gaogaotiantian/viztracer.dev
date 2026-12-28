@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { TierLimits } from "./limits";
+import { API_TOKEN_DEFAULT_EXPIRY_DAYS, API_TOKEN_MAX_EXPIRY_DAYS, type TierLimits } from "./limits";
 
 // ---------------------------------------------------------------------------------------------------------------
 // PLAN §12.2 — API request & response DTOs (Zod 4 syntax)
@@ -66,10 +66,85 @@ export const TierLimitsSchema = z.object({
   canExtendExpiry: z.boolean(),
 });
 
+// ---- Personal Access Tokens (PLAN §14.5) ----
+
+export const ApiTokenScopeSchema = z.enum(["traces:read", "traces:write"]);
+export type ApiTokenScope = z.infer<typeof ApiTokenScopeSchema>;
+
+/** Write implies read: returns the stored form, `["traces:read"]` or `["traces:read", "traces:write"]`. */
+export function normalizeApiTokenScopes(scopes: readonly ApiTokenScope[]): ApiTokenScope[] {
+  return scopes.includes("traces:write") ? ["traces:read", "traces:write"] : ["traces:read"];
+}
+
+export const ApiTokenIdSchema = z.string().regex(/^tok_[0-9A-Z]{26}$/);
+
+export const ApiTokenViewSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** Last 4 characters of the secret, for display only. */
+  tokenHint: z.string(),
+  scopes: z.array(ApiTokenScopeSchema),
+  expiresAt: z.number().int(),
+  /** Coarse: refreshed at most once per hour. */
+  lastUsedAt: z.number().int().nullable(),
+  createdAt: z.number().int(),
+});
+export type ApiTokenView = z.infer<typeof ApiTokenViewSchema>;
+
+/** Control characters (incl. tab, newline, ESC), Unicode line separators and bidirectional-override characters. */
+const UNSAFE_NAME_CHARS = /[\p{Cc}\u061C\u200E\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069]/u;
+
+export const CreateApiTokenRequestSchema = z.object({
+  /**
+   * The account the page is showing. The server refuses to create the token if the session belongs to a different
+   * account (signed in as someone else in another tab), so a secret is never issued for an unexpected account.
+   */
+  userId: z.string().min(1).max(128),
+  // Shown in Settings and printed by CLIs, so it must not carry terminal escapes or reorder surrounding text.
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .refine((s) => !UNSAFE_NAME_CHARS.test(s), "Name contains control or text-direction characters"),
+  scopes: z
+    .array(ApiTokenScopeSchema)
+    .min(1)
+    .max(2)
+    .refine((s) => new Set(s).size === s.length, "Duplicate scope"),
+  expiresInDays: z
+    .number()
+    .int()
+    .min(1)
+    .max(API_TOKEN_MAX_EXPIRY_DAYS)
+    .default(API_TOKEN_DEFAULT_EXPIRY_DAYS),
+});
+export type CreateApiTokenRequest = z.infer<typeof CreateApiTokenRequestSchema>;
+export type CreateApiTokenRequestInput = z.input<typeof CreateApiTokenRequestSchema>;
+
+/** `POST /api/v1/tokens` → 201. `secret` (`vt_pat_…`) is returned exactly once and never stored. */
+export const CreateApiTokenResponseSchema = z.object({ token: ApiTokenViewSchema, secret: z.string() });
+export type CreateApiTokenResponse = z.infer<typeof CreateApiTokenResponseSchema>;
+
+/** `GET /api/v1/tokens` → 200. */
+export const ListApiTokensResponseSchema = z.object({ items: z.array(ApiTokenViewSchema) });
+export type ListApiTokensResponse = z.infer<typeof ListApiTokensResponseSchema>;
+
+/** The token a request was authenticated with (`AuthContext.token`, `MeResponse.token`). */
+export const AuthTokenInfoSchema = ApiTokenViewSchema.pick({
+  id: true,
+  name: true,
+  scopes: true,
+  expiresAt: true,
+});
+export type AuthTokenInfo = z.infer<typeof AuthTokenInfoSchema>;
+
 export const MeResponseSchema = z.object({
   user: UserProfileSchema.nullable(),
   limits: z.custom<TierLimits>((v) => TierLimitsSchema.safeParse(v).success),
   usage: UsageViewSchema,
+  /** Non-null only when the request was authenticated by a Personal Access Token. */
+  token: AuthTokenInfoSchema.nullable(),
 });
 export type MeResponse = z.infer<typeof MeResponseSchema>;
 

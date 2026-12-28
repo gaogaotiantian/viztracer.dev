@@ -29,12 +29,14 @@ export function createAuthRoutes() {
         user: auth.user,
         limits: TIER_LIMITS.free,
         usage: found?.usage ?? { usedBytes: 0, traceCount: 0, dailyUploadsUsed: 0 },
+        token: auth.token,
       };
     } else {
       body = {
         user: null,
         limits: TIER_LIMITS.anonymous,
         usage: { usedBytes: 0, traceCount: 0, dailyUploadsUsed: 0 },
+        token: null,
       };
     }
     c.header("Cache-Control", "private, no-store");

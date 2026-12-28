@@ -49,9 +49,18 @@ export async function call(
   const headers = new Headers(init.headers);
   const method = (init.method ?? "GET").toUpperCase();
   if (method !== "GET" && method !== "HEAD" && !headers.has("Origin")) headers.set("Origin", APP_ORIGIN);
+  return callRaw(path, { ...init, headers }, envOverride);
+}
+
+/** Like {@link call} but sends exactly the given headers (no automatic `Origin`), as a non-browser client would. */
+export async function callRaw(
+  path: string,
+  init: RequestInit = {},
+  envOverride: Partial<AppEnv> = {},
+): Promise<Response> {
   const ctx = createExecutionContext();
   const res = await app.fetch(
-    new Request(new URL(path, APP_ORIGIN), { ...init, headers }),
+    new Request(new URL(path, APP_ORIGIN), init),
     { ...env, ...envOverride } as AppEnv,
     ctx,
   );

@@ -15,12 +15,15 @@ const TICKET_RE = /\bv1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g;
 const URL_SECRET_RE =
   /(\/(?:s|api\/v1\/share|dl|t(?!\/tr_[0-9A-Za-z_-]{10,32}(?![0-9A-Za-z_-])))\/)[^/\s?#"'&]+/g;
 const BEARER_RE = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi;
+// Personal Access Tokens (`vt_pat_<base64url>`), wherever they appear.
+const PAT_RE = /vt_pat_[A-Za-z0-9_-]+/g;
 
 export function redactString(s: string): string {
   return s
     .replace(TICKET_RE, REDACTED)
     .replace(URL_SECRET_RE, `$1${REDACTED}`)
-    .replace(BEARER_RE, `$1 ${REDACTED}`);
+    .replace(BEARER_RE, `$1 ${REDACTED}`)
+    .replace(PAT_RE, REDACTED);
 }
 
 const MAX_DEPTH = 8;
@@ -33,12 +36,14 @@ export function redact(value: unknown, depth = 0): unknown {
   }
   if (depth >= MAX_DEPTH) return "[truncated]";
   if (value instanceof Error) {
-    return { name: value.name, message: redactString(value.message) };
+    return { name: redactString(value.name), message: redactString(value.message) };
   }
   if (Array.isArray(value)) return value.map((v) => redact(v, depth + 1));
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value)) {
-    out[k] = SENSITIVE_KEY.test(k) && v !== null && v !== undefined ? REDACTED : redact(v, depth + 1);
+    // Keys are redacted too (a secret used as a map key), but classified by their original name.
+    out[redactString(k)] =
+      SENSITIVE_KEY.test(k) && v !== null && v !== undefined ? REDACTED : redact(v, depth + 1);
   }
   return out;
 }

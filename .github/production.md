@@ -35,10 +35,12 @@ Use the same command pattern for a dedicated read-only `CF_ANALYTICS_API_TOKEN`.
 
 ## First public launch
 
-Confirm the released VizTracer build, production OAuth consent, abuse inbox, rate limits, billing alerts and legal review before exposing the hosts. Disable script injection on the zone. Attach `viewer.viztracer.dev` to the viewer first, then `viztracer.dev` to the API via Cloudflare Custom Domains. Redirect `www` to the apex. These are separate, manual launch actions.
+Confirm the released VizTracer build, production OAuth consent, abuse inbox, rate limits, billing alerts and legal review before exposing the hosts. Disable script injection on the zone. Keep Bot Fight Mode off for the zone and keep managed challenges and Browser Integrity Check away from `/api/v1/*` and the viewer's `/dl/*`, because the VizTracer command line is not a browser (`docs/cli-api.md`). Before launch, create an access token on staging and run upload, list and download with a plain Python client to confirm Cloudflare lets it through. Attach `viewer.viztracer.dev` to the viewer first, then `viztracer.dev` to the API via Cloudflare Custom Domains. Redirect `www` to the apex. These are separate, manual launch actions.
 
 Verify anonymous `/api/v1/me`, local viewing with no external requests, both sign-in methods, a scrubbed upload, the source panel, share rotation, deletion and admin access. Set the production environment variable `PRODUCTION_LIVE=true` in GitHub to enable public HTTP smoke checks on subsequent releases.
 
 ## Recovery
+
+A D1 restore also brings back access tokens that users revoked after the recovery point. After any restore, delete every `api_tokens` row created before it so users must issue new tokens.
 
 If a release fails, check which Workers changed before retrying. In Cloudflare **Workers & Pages → Deployments**, roll back only the affected Workers to the recorded compatible versions. Verify both hosts and the hourly trigger again. Worker rollback does not undo D1 migrations, secret changes or R2 writes. Prefer a corrective migration for database changes. Review data loss and writes since the recovery point before any restore.

@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useNavigate } from "react-router";
-import { Button, Card, ErrorText, FIELD, Modal, PageTitle, SectionTitle } from "../components/ui";
+import { AccessTokens } from "../components/AccessTokens";
+import { Button, Card, ErrorText, FIELD, Modal, Notice, PageTitle, SectionTitle } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
 import { useSession } from "../lib/session";
 
@@ -11,6 +12,12 @@ export function SettingsPage() {
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Kept here, not in <AccessTokens>, because that component is remounted when the account changes.
+  const [accountChanged, setAccountChanged] = useState(false);
+  const onAccountMismatch = useCallback(() => {
+    setAccountChanged(true);
+    void refresh();
+  }, [refresh]);
   function closeDialog() {
     setOpen(false);
     setConfirm("");
@@ -38,6 +45,19 @@ export function SettingsPage() {
           </div>
         </div>
       </Card>
+      {accountChanged && (
+        <Notice tone="warn">
+          You signed in to a different account in another tab. No access token was created or deleted for it
+          from this page; check the account shown above before continuing.
+        </Notice>
+      )}
+      <AccessTokens
+        key={user.id}
+        userId={user.id}
+        canCreate={user.status === "active"}
+        onSessionChanged={refresh}
+        onAccountMismatch={onAccountMismatch}
+      />
       <Card className="space-y-2 ring-red-200">
         <SectionTitle>Delete account</SectionTitle>
         <p className="text-sm text-slate-600">

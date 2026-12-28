@@ -27,6 +27,7 @@ export const anonMe: MeResponse = {
   user: null,
   limits: TIER_LIMITS.anonymous,
   usage: { usedBytes: 0, traceCount: 0, dailyUploadsUsed: 0 },
+  token: null,
 };
 
 function meWith(isAdmin: boolean): MeResponse {
@@ -42,6 +43,7 @@ function meWith(isAdmin: boolean): MeResponse {
     },
     limits: TIER_LIMITS.free,
     usage: { usedBytes: 0, traceCount: 0, dailyUploadsUsed: 0 },
+    token: null,
   };
 }
 

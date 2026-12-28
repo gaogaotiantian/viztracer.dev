@@ -1,4 +1,5 @@
-import type { ModerationRepo, TraceRepo, UserRepo } from "@vt/contracts";
+import type { ApiTokenRepo, ModerationRepo, TraceRepo, UserRepo } from "@vt/contracts";
+import { createApiTokenRepo } from "./api-tokens";
 import { createModerationRepo } from "./moderation";
 import type { RepoOptions } from "./shared";
 import { createTraceRepo } from "./traces";
@@ -8,6 +9,7 @@ export interface Repos {
   traces: TraceRepo;
   users: UserRepo;
   moderation: ModerationRepo;
+  apiTokens: ApiTokenRepo;
 }
 
 /**
@@ -19,6 +21,7 @@ export function createRepos(db: D1Database, opts: RepoOptions = {}): Repos {
     traces: createTraceRepo(db, opts),
     users: createUserRepo(db),
     moderation: createModerationRepo(db, opts),
+    apiTokens: createApiTokenRepo(db),
   };
 }
 

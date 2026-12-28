@@ -1,5 +1,12 @@
 // Test doubles for the DI services in @vt/contracts, plus builders for AuthContext and user DTOs.
-import type { AnalyticsEvent, Clock, ObservabilitySink, TurnstileVerifier, UserProfile } from "@vt/contracts";
+import type {
+  AnalyticsEvent,
+  ApiTokenScope,
+  Clock,
+  ObservabilitySink,
+  TurnstileVerifier,
+  UserProfile,
+} from "@vt/contracts";
 import type { AuthContext } from "@vt/contracts/env";
 
 export interface RecordingSink extends ObservabilitySink {
@@ -78,7 +85,14 @@ export function makeUserProfile(overrides: Partial<UserProfile> = {}): UserProfi
 const FAKE_IP_HASH = "0".repeat(64);
 
 export function anonymousAuth(overrides: Partial<AuthContext> = {}): AuthContext {
-  return { user: null, sessionId: null, ipPrefixHash: FAKE_IP_HASH, isAdmin: false, ...overrides };
+  return {
+    user: null,
+    sessionId: null,
+    ipPrefixHash: FAKE_IP_HASH,
+    isAdmin: false,
+    token: null,
+    ...overrides,
+  };
 }
 
 export function userAuth(user: Partial<UserProfile> = {}, overrides: Partial<AuthContext> = {}): AuthContext {
@@ -88,7 +102,28 @@ export function userAuth(user: Partial<UserProfile> = {}, overrides: Partial<Aut
     sessionId: `ses_${profile.id}`,
     ipPrefixHash: FAKE_IP_HASH,
     isAdmin: profile.isAdmin,
+    token: null,
     ...overrides,
+  };
+}
+
+/** A request authenticated by a Personal Access Token: never admin, no session (PLAN §14.5). */
+export function tokenAuth(
+  scopes: ApiTokenScope[] = ["traces:read", "traces:write"],
+  user: Partial<UserProfile> = {},
+): AuthContext {
+  const profile = makeUserProfile({ ...user, isAdmin: false });
+  return {
+    user: profile,
+    sessionId: null,
+    ipPrefixHash: FAKE_IP_HASH,
+    isAdmin: false,
+    token: {
+      id: "tok_01JFAKE0000000000000000000",
+      name: "test token",
+      scopes,
+      expiresAt: FIXED_NOW + 86_400_000,
+    },
   };
 }
 

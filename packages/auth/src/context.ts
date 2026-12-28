@@ -1,6 +1,15 @@
-import { normalizeIpPrefix, sha256Hex, type UserRepo, utcDay } from "@vt/contracts";
+import {
+  API_TOKEN_TOUCH_INTERVAL_MS,
+  ApiError,
+  type ApiTokenRepo,
+  normalizeIpPrefix,
+  sha256Hex,
+  type UserRepo,
+  utcDay,
+} from "@vt/contracts";
 import type { AppEnv, AuthContext } from "@vt/contracts/env";
 import { type Auth, createAuth, SESSION_COOKIE_NAME } from "./auth";
+import { hashApiToken, parseApiTokenHeader } from "./tokens";
 
 /** Strict `ADMIN_USER_IDS` parse: comma-separated, trimmed, exact-match ids. */
 export function parseAdminIds(raw: string | undefined): Set<string> {
@@ -33,9 +42,12 @@ export interface ResolveAuthInput {
   request: Request;
   env: AppEnv;
   users: UserRepo;
+  apiTokens: ApiTokenRepo;
   now: () => number;
   /** Reuse an existing instance; otherwise one is created from `env`. */
   auth?: Auth;
+  /** Already-computed {@link computeIpPrefixHash} for this request (the middleware needs it before the lookup). */
+  ipPrefixHash?: string;
 }
 
 export interface ResolvedAuth {
@@ -44,17 +56,60 @@ export interface ResolvedAuth {
   renewedCookie: string | null;
 }
 
-/** Resolves the per-request `AuthContext`. Skips Better Auth entirely when no session cookie is present. */
+const INVALID_TOKEN = "Invalid, expired or revoked access token";
+
+/**
+ * Personal Access Token path (PLAN §14.5). Any failure is a 401: a request that presents `Authorization` never falls
+ * back to the session cookie or to anonymous. Token requests are never admin, even for an admin's own token.
+ */
+async function resolveTokenAuth(
+  authorization: string,
+  input: ResolveAuthInput,
+  ipPrefixHash: string,
+  nowMs: number,
+): Promise<ResolvedAuth> {
+  const secret = parseApiTokenHeader(authorization);
+  if (secret === null) throw new ApiError("UNAUTHORIZED", INVALID_TOKEN);
+  const token = await input.apiTokens.findActiveByHash(await hashApiToken(secret), nowMs);
+  if (!token) throw new ApiError("UNAUTHORIZED", INVALID_TOKEN);
+  const found = await input.users.getProfileWithUsage(token.userId, {
+    utcDay: utcDay(nowMs),
+    isAdmin: false,
+  });
+  if (!found) throw new ApiError("UNAUTHORIZED", INVALID_TOKEN);
+  if (found.user.status === "deleting") throw new ApiError("ACCOUNT_DELETING", "Account is being deleted");
+  if (token.lastUsedAt === null || token.lastUsedAt <= nowMs - API_TOKEN_TOUCH_INTERVAL_MS) {
+    await input.apiTokens.touchLastUsed(token.id, nowMs, API_TOKEN_TOUCH_INTERVAL_MS);
+  }
+  return {
+    auth: {
+      user: { ...found.user, isAdmin: false },
+      sessionId: null,
+      ipPrefixHash,
+      isAdmin: false,
+      token: { id: token.id, name: token.name, scopes: token.scopes, expiresAt: token.expiresAt },
+    },
+    // A token request never touches the browser session, so there is no cookie to renew.
+    renewedCookie: null,
+  };
+}
+
+/**
+ * Resolves the per-request `AuthContext`. A request with an `Authorization` header is a token request (the cookie is
+ * ignored; throws `ApiError` 401/409 if the token is not usable). Otherwise the session cookie decides, and Better
+ * Auth is skipped entirely when no session cookie is present.
+ */
 export async function resolveAuthContext(input: ResolveAuthInput): Promise<ResolvedAuth> {
   const { request, env, users, now } = input;
   const nowMs = now();
-  const ipPrefixHash = await computeIpPrefixHash(
-    request.headers.get("CF-Connecting-IP"),
-    env.IP_HASH_SALT,
-    nowMs,
-  );
+  const ipPrefixHash =
+    input.ipPrefixHash ??
+    (await computeIpPrefixHash(request.headers.get("CF-Connecting-IP"), env.IP_HASH_SALT, nowMs));
+  const authorization = request.headers.get("Authorization");
+  if (authorization !== null) return resolveTokenAuth(authorization, input, ipPrefixHash, nowMs);
+
   const anonymous: ResolvedAuth = {
-    auth: { user: null, sessionId: null, ipPrefixHash, isAdmin: false },
+    auth: { user: null, sessionId: null, ipPrefixHash, isAdmin: false, token: null },
     renewedCookie: null,
   };
   if (!hasSessionCookie(request)) return anonymous;
@@ -72,7 +127,13 @@ export async function resolveAuthContext(input: ResolveAuthInput): Promise<Resol
   const found = await users.getProfileWithUsage(userId, { utcDay: utcDay(nowMs), isAdmin });
   if (!found) return anonymous;
   return {
-    auth: { user: { ...found.user, isAdmin }, sessionId: session.session.id, ipPrefixHash, isAdmin },
+    auth: {
+      user: { ...found.user, isAdmin },
+      sessionId: session.session.id,
+      ipPrefixHash,
+      isAdmin,
+      token: null,
+    },
     renewedCookie: headers.getSetCookie().find(isSessionCookie) ?? null,
   };
 }
