@@ -94,19 +94,21 @@ export type ApiTokenView = z.infer<typeof ApiTokenViewSchema>;
 /** Control characters (incl. tab, newline, ESC), Unicode line separators and bidirectional-override characters. */
 const UNSAFE_NAME_CHARS = /[\p{Cc}\u061C\u200E\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069]/u;
 
+// Shown in Settings and printed by CLIs, so it must not carry terminal escapes or reorder surrounding text.
+export const ApiTokenNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .refine((s) => !UNSAFE_NAME_CHARS.test(s), "Name contains control or text-direction characters");
+
 export const CreateApiTokenRequestSchema = z.object({
   /**
    * The account the page is showing. The server refuses to create the token if the session belongs to a different
    * account (signed in as someone else in another tab), so a secret is never issued for an unexpected account.
    */
   userId: z.string().min(1).max(128),
-  // Shown in Settings and printed by CLIs, so it must not carry terminal escapes or reorder surrounding text.
-  name: z
-    .string()
-    .trim()
-    .min(1)
-    .max(64)
-    .refine((s) => !UNSAFE_NAME_CHARS.test(s), "Name contains control or text-direction characters"),
+  name: ApiTokenNameSchema,
   scopes: z
     .array(ApiTokenScopeSchema)
     .min(1)
@@ -125,6 +127,70 @@ export type CreateApiTokenRequestInput = z.input<typeof CreateApiTokenRequestSch
 /** `POST /api/v1/tokens` → 201. `secret` (`vt_pat_…`) is returned exactly once and never stored. */
 export const CreateApiTokenResponseSchema = z.object({ token: ApiTokenViewSchema, secret: z.string() });
 export type CreateApiTokenResponse = z.infer<typeof CreateApiTokenResponseSchema>;
+
+// ---------------------------------------------------------------------------------------------------------------
+// CLI browser login: OAuth device flow (PLAN §14.6). It ends in an ordinary access token.
+// ---------------------------------------------------------------------------------------------------------------
+
+/** `POST /api/v1/device/code` (CLI). `scope` is what the user is asked to approve; write implies read. */
+// Strict: a misspelt field (`scopes`) must fail, not silently fall back to the write default.
+export const DeviceCodeRequestSchema = z.strictObject({ scope: ApiTokenScopeSchema.default("traces:write") });
+export type DeviceCodeRequestInput = z.input<typeof DeviceCodeRequestSchema>;
+
+export const DeviceCodeResponseSchema = z.object({
+  /** Secret: the CLI keeps it and polls with it. Never show it. */
+  deviceCode: z.string(),
+  /** Shown to the user, who types it at `verificationUri`. */
+  userCode: z.string(),
+  verificationUri: z.string(),
+  /** Seconds until both codes expire. */
+  expiresIn: z.number().int(),
+  /** Minimum seconds between polls. */
+  interval: z.number().int(),
+});
+export type DeviceCodeResponse = z.infer<typeof DeviceCodeResponseSchema>;
+
+/** Internal: the body of the server-only redemption endpoint. */
+export const DeviceRedeemBodySchema = z.object({ deviceCode: z.string().min(1).max(256) });
+
+/** `POST /api/v1/device/token` (CLI poll). `name` labels the resulting token in Settings. */
+export const DeviceTokenRequestSchema = DeviceRedeemBodySchema.extend({
+  name: ApiTokenNameSchema.default("VizTracer CLI"),
+});
+export type DeviceTokenRequestInput = z.input<typeof DeviceTokenRequestSchema>;
+
+/**
+ * Always `200`. Keep polling on `authorization_pending`; on `slow_down` wait longer first. `expired_token`,
+ * `access_denied` and `invalid_grant` (unknown or already used code) end the login. `complete` is returned once.
+ */
+export const DeviceTokenResponseSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.enum(["authorization_pending", "slow_down", "expired_token", "access_denied", "invalid_grant"]),
+  }),
+  z.object({ status: z.literal("complete"), token: ApiTokenViewSchema, secret: z.string() }),
+]);
+export type DeviceTokenResponse = z.infer<typeof DeviceTokenResponseSchema>;
+
+/**
+ * Browser side (`/device` page): `userId` is the account the page shows (see `CreateApiTokenRequestSchema`). The code
+ * is normalised, so `abcd-efgh` and `ABCDEFGH` are the same code.
+ */
+export const DeviceUserCodeRequestSchema = z.object({
+  userId: z.string().min(1).max(128),
+  userCode: z
+    .string()
+    .max(64)
+    .transform((s) => s.toUpperCase().replace(/[^A-Z0-9]/g, ""))
+    .pipe(z.string().length(8)),
+});
+export type DeviceUserCodeRequestInput = z.input<typeof DeviceUserCodeRequestSchema>;
+
+/** `POST /api/v1/device/verify` → what the signed-in user is being asked to approve. */
+export const DeviceVerifyResponseSchema = z.object({
+  status: z.enum(["pending", "approved", "denied"]),
+  scope: ApiTokenScopeSchema,
+});
+export type DeviceVerifyResponse = z.infer<typeof DeviceVerifyResponseSchema>;
 
 /** `GET /api/v1/tokens` → 200. */
 export const ListApiTokensResponseSchema = z.object({ items: z.array(ApiTokenViewSchema) });

@@ -380,6 +380,27 @@ export interface ApiTokenRepo {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// DeviceCodeRepo — CLI browser login (PLAN §14.6). Better Auth's plugin owns the rows; this covers the two writes it
+// does not do safely or at all.
+// ---------------------------------------------------------------------------------------------------------------
+
+export interface DeviceCodeRepo {
+  /**
+   * Records the owner's decision with ONE conditional UPDATE: only a `pending`, unexpired code owned by `userId`
+   * changes, so approve and deny cannot both win and a decision is final. Null if nothing changed, else the code's
+   * stored `scope`.
+   */
+  decide(input: {
+    userCode: string;
+    userId: string;
+    decision: "approved" | "denied";
+    now: number;
+  }): Promise<{ scope: string | null } | null>;
+  /** Deletes abandoned codes; returns how many. */
+  deleteExpired(now: number): Promise<number>;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // ModerationRepo
 // ---------------------------------------------------------------------------------------------------------------
 

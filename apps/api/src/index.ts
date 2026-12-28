@@ -12,6 +12,7 @@ import { errorHandler, notFoundHandler, requestId } from "./middleware/requestId
 import { csrfGuard, securityHeaders } from "./middleware/security";
 import { createAdminRoutes } from "./routes/admin";
 import { createAuthRoutes } from "./routes/auth";
+import { createDeviceRoutes } from "./routes/device";
 import { createOgRoutes } from "./routes/og";
 import { createShareRoutes } from "./routes/share";
 import { createTokenRoutes } from "./routes/tokens";
@@ -83,6 +84,7 @@ export function createApp(): Hono<ApiEnv> {
 
   app.route("/", createAuthRoutes());
   app.route("/", createTokenRoutes());
+  app.route("/", createDeviceRoutes());
   app.route("/", createUploadRoutes());
   app.route("/", createTraceRoutes());
   app.route("/", createShareRoutes());
@@ -106,6 +108,7 @@ export default {
       runReconcile(env, {
         traces: services.traces,
         moderation: services.moderation,
+        deviceCodes: services.deviceCodes,
         obs: services.obs,
         now: services.now,
       }),

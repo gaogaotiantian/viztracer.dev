@@ -18,7 +18,8 @@ once.
 | Read and write | `traces:read`, `traces:write` | The above, plus upload, edit, share, rotate links and delete |
 
 Tokens expire (30 days, 90 days or 1 year, chosen at creation) and can be deleted in Settings at any
-time. A user can hold up to 10 tokens. Tokens cannot be created or managed through this API.
+time. A user can hold up to 10 tokens. Apart from signing in from the terminal (below), tokens cannot
+be created or managed through this API.
 
 Send the token on every request to the app origin:
 
@@ -41,6 +42,62 @@ Only the routes on this page accept a token. Everything else, including account 
 management and admin routes, returns `403 FORBIDDEN`. Writes also need an account in good standing:
 a suspended account can still read and download its own traces, but its public links return `404`
 until the suspension is lifted. Download URLs issued before the suspension work until they expire.
+
+## Sign in from the terminal: `viztracer login`
+
+A client can get a token without the user copying one by hand. This is the OAuth device flow: the
+client shows a short code, the user approves it in a browser, and the client receives an ordinary
+access token as described above. Pasted tokens keep working, and CI should keep using them.
+
+Both requests below are anonymous `POST`s with `Content-Type: application/json`. Send no
+`Authorization`, no `Cookie` and no `Origin` header.
+
+1. **Start.** `POST /api/v1/device/code` with `{}` or `{ "scope": "traces:read" }`. The default
+   scope is `traces:write` (read and write).
+
+   ```json
+   {
+     "deviceCode": "…40 characters, keep secret…",
+     "userCode": "ABCDEFGH",
+     "verificationUri": "https://viztracer.dev/device",
+     "expiresIn": 600,
+     "interval": 5
+   }
+   ```
+
+2. **Tell the user.** Print `verificationUri` and the code, grouped for reading, for example
+   `ABCD-EFGH`. Opening the page in a browser is fine, but do not put the code in the URL. Never
+   print or log `deviceCode`.
+
+3. **Poll.** Every `interval` seconds, `POST /api/v1/device/token` with
+   `{ "deviceCode": "…", "name": "laptop-name" }`. `name` is optional (default `VizTracer CLI`,
+   at most 64 characters); it labels the token in the user's Settings. A poll that the server
+   understood returns `200` with a `status`:
+
+   | `status`                | Meaning                                        | Client                               |
+   | ----------------------- | ---------------------------------------------- | ------------------------------------ |
+   | `authorization_pending` | The user has not decided yet                   | Keep polling                         |
+   | `slow_down`             | Polled sooner than `interval`                  | Add 5 seconds to the interval, go on |
+   | `complete`              | Approved; `token` and `secret` are in the body | Stop; continue with step 4           |
+   | `access_denied`         | The user denied the request                    | Stop                                 |
+   | `expired_token`         | `expiresIn` seconds passed before `complete`   | Stop; offer to start again           |
+   | `invalid_grant`         | Unknown code, or already used                  | Stop                                 |
+
+   `complete` is returned at most once: `{ "status": "complete", "token": { …as in Settings… }, "secret": "vt_pat_…" }`.
+   If that response is lost, start again; the user can delete the unused token in Settings.
+
+4. **Confirm the account before saving the token.** Call `GET /api/v1/me` with the new secret and
+   show `user.email`, for example "Signed in as alice@example.com". This matters: anyone who can
+   see the code on the terminal can approve it with their own account, and the client would then
+   upload the user's traces into that other account. Save the token only after showing the account,
+   and ask for confirmation when running interactively.
+
+Anything else is the usual error envelope (see Errors): `400 VALIDATION_ERROR` for a malformed
+request (unknown fields in the start request are rejected), and `429 RATE_LIMITED` (both routes are
+limited per IP address; wait for `Retry-After`). A poll can also fail after the user approved, with
+`403 QUOTA_EXCEEDED` (the account already has 10 tokens), `403 ACCOUNT_SUSPENDED` or
+`409 ACCOUNT_DELETING`. The code is used up in that case, so start again once the cause is fixed.
+Tokens issued this way expire after 90 days.
 
 ## Errors
 

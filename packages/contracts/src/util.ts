@@ -249,3 +249,21 @@ export function isScrubSupportedVersion(v: string | null | undefined): boolean {
 
 export const actorKeyForUser = (userId: string): string => `u:${userId}`;
 export const actorKeyForIp = (ipPrefixHash: string): string => `ip:${ipPrefixHash}`;
+
+/** Drizzle formats a failed query as `Failed query: <sql>\nparams: <every bound value>`; drop the values. */
+const stripQueryParams = (text: string): string => text.replace(/\bparams:[\s\S]*$/, "params: [redacted]");
+
+/**
+ * An error (or message) as text that is safe to log. A database driver error (Drizzle's `DrizzleQueryError`) puts the
+ * SQL and every bound parameter in its message, and parameters can be secrets (session tokens, device codes, token
+ * hashes), so only its name and the underlying cause are kept, and the parameter list is cut from any other text.
+ */
+export function describeErrorForLog(err: unknown): string {
+  if (typeof err === "string") return stripQueryParams(err);
+  if (!(err instanceof Error)) return "non-error value";
+  if ("query" in err && "params" in err) {
+    const cause: unknown = err.cause;
+    return `${err.name}: ${cause instanceof Error ? stripQueryParams(cause.message) : "query failed"}`;
+  }
+  return stripQueryParams(`${err.name}: ${err.message}`);
+}

@@ -3,7 +3,7 @@ import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqli
 // Better Auth 1.7.30 core tables. TS keys are Better Auth's camelCase field names (what the drizzle adapter
 // looks up); SQL columns are snake_case. Date columns use `timestamp_ms` so storage is epoch milliseconds.
 // Wire into Better Auth with: drizzleAdapter(db, { provider: "sqlite", usePlural: true, schema: authSchema })
-// where `authSchema = { users, sessions, accounts, verifications }` (exported as `authSchema` below).
+// where `authSchema = { users, sessions, accounts, verifications, deviceCodes }` (exported as `authSchema` below).
 
 export const users = sqliteTable("users", {
   id: text("id").primaryKey(),
@@ -73,4 +73,28 @@ export const verifications = sqliteTable(
 );
 
 /** Pass as `schema` to Better Auth's `drizzleAdapter` (keys match `usePlural: true`). */
-export const authSchema = { users, sessions, accounts, verifications };
+// Better Auth `deviceAuthorization` plugin (PLAN §14.6): one row per `viztracer login` attempt. Codes are short-lived
+// (10 minutes) and single-use; rows are deleted on redemption, on a poll after expiry/denial, by the cron job, and with
+// the user.
+export const deviceCodes = sqliteTable(
+  "device_codes",
+  {
+    id: text("id").primaryKey(),
+    deviceCode: text("device_code").notNull(),
+    userCode: text("user_code").notNull(),
+    userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    status: text("status").notNull(),
+    lastPolledAt: integer("last_polled_at", { mode: "timestamp_ms" }),
+    pollingInterval: integer("polling_interval"),
+    clientId: text("client_id"),
+    scope: text("scope"),
+  },
+  (t) => [
+    uniqueIndex("device_codes_device_code_unique").on(t.deviceCode),
+    uniqueIndex("device_codes_user_code_unique").on(t.userCode),
+    index("idx_device_codes_expires_at").on(t.expiresAt),
+  ],
+);
+
+export const authSchema = { users, sessions, accounts, verifications, deviceCodes };

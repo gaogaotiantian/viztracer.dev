@@ -4,6 +4,7 @@ import { generateApiToken } from "@vt/auth";
 import {
   ApiError,
   ApiTokenIdSchema,
+  type ApiTokenScope,
   CreateApiTokenRequestSchema,
   type CreateApiTokenResponse,
   DAY_MS,
@@ -19,9 +20,47 @@ import { requireDisplayedAccount } from "../middleware/auth";
 import { limit } from "../middleware/rateLimit";
 import { type CoreContext, type CoreEnv, parseJsonBody, parseOr404, requireUser } from "./core-util";
 
-function requireSessionUser(c: CoreContext, opts: { allowSuspended?: boolean } = {}): UserProfile {
+export function requireSessionUser(c: CoreContext, opts: { allowSuspended?: boolean } = {}): UserProfile {
   if (c.var.auth.token) throw new ApiError("FORBIDDEN", "Access tokens cannot manage access tokens");
   return requireUser(c, opts);
+}
+
+/**
+ * Creates a token for `userId` and returns its one-time secret. Used by Settings and by CLI browser login (§14.6).
+ * Throws `QUOTA_EXCEEDED` at the cap and `ACCOUNT_SUSPENDED` / `ACCOUNT_DELETING` unless the account is active.
+ */
+export async function mintApiToken(
+  c: CoreContext,
+  input: { userId: string; name: string; scopes: readonly ApiTokenScope[]; expiresInDays: number },
+): Promise<CreateApiTokenResponse> {
+  const { apiTokens, now } = c.var.services;
+  const t = now();
+  const generated = await generateApiToken();
+  const res = await apiTokens.createIfUnderCap({
+    id: newId("tok", t),
+    userId: input.userId,
+    name: input.name,
+    tokenHash: generated.hash,
+    tokenHint: generated.hint,
+    scopes: normalizeApiTokenScopes(input.scopes),
+    expiresAt: t + input.expiresInDays * DAY_MS,
+    now: t,
+    maxTokens: MAX_API_TOKENS_PER_USER,
+  });
+  if (!res.ok) {
+    if (res.code === "QUOTA_EXCEEDED") {
+      throw new ApiError("QUOTA_EXCEEDED", `Access token limit reached (${res.used} / ${res.max} tokens)`, {
+        limit: "tokens",
+        used: res.used,
+        max: res.max,
+      });
+    }
+    throw new ApiError(
+      res.code,
+      res.code === "ACCOUNT_DELETING" ? "Account is being deleted" : "Account is suspended",
+    );
+  }
+  return { token: toApiTokenView(res.token), secret: generated.secret };
 }
 
 export function createTokenRoutes(): Hono<CoreEnv> {
@@ -51,34 +90,12 @@ export function createTokenRoutes(): Hono<CoreEnv> {
     const user = requireSessionUser(c);
     const input = await parseJsonBody(c, CreateApiTokenRequestSchema);
     requireDisplayedAccount(user, input.userId);
-    const { apiTokens, now } = c.var.services;
-    const t = now();
-    const generated = await generateApiToken();
-    const res = await apiTokens.createIfUnderCap({
-      id: newId("tok", t),
+    const body = await mintApiToken(c, {
       userId: user.id,
       name: input.name,
-      tokenHash: generated.hash,
-      tokenHint: generated.hint,
-      scopes: normalizeApiTokenScopes(input.scopes),
-      expiresAt: t + input.expiresInDays * DAY_MS,
-      now: t,
-      maxTokens: MAX_API_TOKENS_PER_USER,
+      scopes: input.scopes,
+      expiresInDays: input.expiresInDays,
     });
-    if (!res.ok) {
-      if (res.code === "QUOTA_EXCEEDED") {
-        throw new ApiError("QUOTA_EXCEEDED", `Access token limit reached (${res.used} / ${res.max} tokens)`, {
-          limit: "tokens",
-          used: res.used,
-          max: res.max,
-        });
-      }
-      throw new ApiError(
-        res.code,
-        res.code === "ACCOUNT_DELETING" ? "Account is being deleted" : "Account is suspended",
-      );
-    }
-    const body: CreateApiTokenResponse = { token: toApiTokenView(res.token), secret: generated.secret };
     return c.json(body, 201);
   });
 

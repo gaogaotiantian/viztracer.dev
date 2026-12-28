@@ -1,8 +1,9 @@
-import type { UserRepo } from "@vt/contracts";
+import { describeErrorForLog, type UserRepo } from "@vt/contracts";
 import type { AppEnv } from "@vt/contracts/env";
 import { authSchema, createDb, createRepos } from "@vt/db";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { DEVICE_DISABLED_PATHS, devicePlugins } from "./device";
 
 export const SESSION_COOKIE_NAME = "__Host-vt_session";
 export const AUTH_BASE_PATH = "/api/auth";
@@ -41,11 +42,25 @@ export function createAuth(env: AppEnv, opts: CreateAuthOptions = {}) {
     secret: env.BETTER_AUTH_SECRET,
     trustedOrigins: [env.APP_ORIGIN],
     telemetry: { enabled: false },
+    // Better Auth logs the raw exception when a query fails, and a Drizzle error carries its bound parameters (for a
+    // session lookup, the session token). Log errors through the same sanitiser as the API's own handler.
+    logger: {
+      // Better Auth passes an exception either as an argument or as the "message" itself; sanitise both. Other
+      // values (plain context objects) are kept as they are.
+      log: (level, message: unknown, ...args) => {
+        const safe = (value: unknown) =>
+          typeof value === "string" || value instanceof Error ? describeErrorForLog(value) : value;
+        console[level](`[better-auth] ${String(safe(message))}`, ...args.map(safe));
+      },
+    },
     // OAuth failures without a usable state (and /api/auth/error itself) go to the app, which shows a fixed message;
     // Better Auth's own page prints `error_description` from the URL.
     onAPIError: { errorURL: `${env.APP_ORIGIN}/dashboard` },
     database: drizzleAdapter(createDb(env.DB), { provider: "sqlite", usePlural: true, schema: authSchema }),
     emailAndPassword: { enabled: false },
+    // CLI browser login (PLAN §14.6). The plugin's own HTTP endpoints stay off; see ./device.
+    plugins: devicePlugins(),
+    disabledPaths: [...DEVICE_DISABLED_PATHS],
     socialProviders: {
       github: {
         enabled: Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),

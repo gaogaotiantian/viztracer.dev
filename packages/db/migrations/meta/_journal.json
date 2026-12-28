@@ -15,6 +15,13 @@
       "when": 1798438143629,
       "tag": "0001_api_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1798444328379,
+      "tag": "0002_device_codes",
+      "breakpoints": true
     }
   ]
 }
