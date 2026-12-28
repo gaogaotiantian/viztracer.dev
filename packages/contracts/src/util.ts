@@ -83,9 +83,9 @@ export function ulid(nowMs: number = Date.now()): string {
   return time + rand;
 }
 
-export type IdPrefix = "tr" | "rep" | "aud";
+export type IdPrefix = "tr" | "rep" | "aud" | "tok";
 
-/** `tr_<ulid>` | `rep_<ulid>` | `aud_<ulid>`. `tr_` ids satisfy `TicketPayloadSchema.key`'s `tr_[0-9A-Za-z_-]{10,32}`. */
+/** `tr_<ulid>` | `rep_<ulid>` | `aud_<ulid>` | `tok_<ulid>`. `tr_` ids satisfy `TicketPayloadSchema.key`'s `tr_[0-9A-Za-z_-]{10,32}`. */
 export function newId(prefix: IdPrefix, nowMs: number = Date.now()): string {
   return `${prefix}_${ulid(nowMs)}`;
 }

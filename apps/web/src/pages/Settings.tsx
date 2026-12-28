@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
+import { AccessTokens } from "../components/AccessTokens";
 import { Button, Card, ErrorText, FIELD, Modal, PageTitle, SectionTitle } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
 import { useSession } from "../lib/session";
@@ -38,6 +39,7 @@ export function SettingsPage() {
           </div>
         </div>
       </Card>
+      <AccessTokens canCreate={user.status === "active"} onSessionChanged={() => void refresh()} />
       <Card className="space-y-2 ring-red-200">
         <SectionTitle>Delete account</SectionTitle>
         <p className="text-sm text-slate-600">

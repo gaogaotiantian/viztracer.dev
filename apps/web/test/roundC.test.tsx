@@ -119,6 +119,7 @@ it.each(["/s/token", "/t/trace"])(
 );
 
 it("resets account deletion confirmation and error after closing", async () => {
+  vi.spyOn(api, "listTokens").mockResolvedValue({ items: [] });
   vi.spyOn(api, "deleteMe").mockRejectedValue(new Error("failed"));
   view = await render(
     <SessionProvider initial={userMe}>

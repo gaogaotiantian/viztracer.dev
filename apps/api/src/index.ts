@@ -6,7 +6,7 @@ import { createAnalyticsSink, createGuardrailService, createLogger } from "@vt/o
 import { createTicketService } from "@vt/storage";
 import { Hono } from "hono";
 import { runReconcile } from "./jobs/cron-reconcile";
-import { authContext } from "./middleware/auth";
+import { authContext, tokenAccessGuard } from "./middleware/auth";
 import { limit } from "./middleware/rateLimit";
 import { errorHandler, notFoundHandler, requestId } from "./middleware/requestId";
 import { csrfGuard, securityHeaders } from "./middleware/security";
@@ -14,6 +14,7 @@ import { createAdminRoutes } from "./routes/admin";
 import { createAuthRoutes } from "./routes/auth";
 import { createOgRoutes } from "./routes/og";
 import { createShareRoutes } from "./routes/share";
+import { createTokenRoutes } from "./routes/tokens";
 import { createTraceRoutes } from "./routes/traces";
 import { createUploadRoutes } from "./routes/uploads";
 
@@ -59,6 +60,8 @@ export function createApp(): Hono<ApiEnv> {
     await next();
   });
   app.use("*", authContext());
+  // Personal Access Tokens only reach an explicit route allowlist; csrfGuard relies on c.var.auth (PLAN §14.5).
+  app.use("*", tokenAccessGuard());
   app.use("/api/v1/*", csrfGuard());
 
   app.use("/api/auth/*", limit("auth"));
@@ -79,6 +82,7 @@ export function createApp(): Hono<ApiEnv> {
   });
 
   app.route("/", createAuthRoutes());
+  app.route("/", createTokenRoutes());
   app.route("/", createUploadRoutes());
   app.route("/", createTraceRoutes());
   app.route("/", createShareRoutes());

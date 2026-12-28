@@ -8,8 +8,9 @@ anything. This file holds the operational rules every coding agent must follow.
 ## Scope
 
 v1.0 prototype = PLAN.md Phase 1 + Phase 2 (`S0` → `S1` → Wave 1 `M1, M2, M3, M5` → `S1.5` →
-Wave 2 `M4, M7` → `S2`). Nothing from Appendix A (Paddle billing, multipart > 32 MiB, CLI
-tokens, ACLs, E2EE) may appear in v1.0 — no dormant fields, tables, error codes or tiers.
+Wave 2 `M4, M7` → `S2`), plus Personal Access Tokens for the VizTracer CLI (PLAN §14.5; the public
+HTTP reference is `docs/cli-api.md`). Nothing from Appendix A (Paddle billing, multipart > 32 MiB,
+OAuth device flow, ACLs, E2EE) may appear in v1.0 — no dormant fields, tables, error codes or tiers.
 
 ## Single-owner file map (PLAN.md §11)
 
@@ -17,18 +18,18 @@ Every file has exactly one owner. Never edit files outside your assignment. If y
 interface change in `packages/contracts` or `packages/db`, stop and report it to the
 supervisor instead of editing.
 
-| Stage | Exclusive ownership                                                                                                                              |
-| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| S0    | Root configs, `AGENTS.md`, every `*/package.json`, `scripts/sync-perfetto.sh`, `scripts/check-hygiene.sh`, `apps/viewer/perfetto-version.json`   |
-| S1    | `packages/contracts/**`, `packages/db/**`, `packages/test-fixtures/**`                                                                           |
-| M1    | `packages/auth/**`, `apps/api/src/routes/auth.ts`, `apps/api/src/middleware/auth.ts`                                                             |
-| M2    | `packages/storage/**`, `apps/api/src/routes/uploads.ts`, `apps/api/src/jobs/cron-reconcile.ts`, `scripts/setup-r2-lifecycle.ts`                  |
-| M3    | `packages/scrubber/**`                                                                                                                           |
-| M5    | `packages/observability/**`, `apps/api/src/routes/{traces,share,og,admin}.ts`, `apps/api/src/middleware/rateLimit.ts`                            |
-| S1.5  | `apps/{api,viewer}/wrangler.jsonc`, `apps/api/src/{index.ts,middleware/security.ts,middleware/requestId.ts}`, minimal `apps/viewer/src/index.ts` |
-| M4    | `apps/viewer/src/**` (hardening), `apps/viewer/public/embed.{html,js}`                                                                           |
-| M7    | `apps/web/**` except `apps/web/package.json`                                                                                                     |
-| S2    | final `apps/api/src/index.ts`, `.github/workflows/ci.yml`, `tests/e2e/**`, `scripts/bench-stream-cpu.ts`                                         |
+| Stage | Exclusive ownership                                                                                                                                       |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S0    | Root configs, `AGENTS.md`, `docs/**`, every `*/package.json`, `scripts/sync-perfetto.sh`, `scripts/check-hygiene.sh`, `apps/viewer/perfetto-version.json` |
+| S1    | `packages/contracts/**`, `packages/db/**`, `packages/test-fixtures/**`                                                                                    |
+| M1    | `packages/auth/**`, `apps/api/src/routes/{auth,tokens}.ts`, `apps/api/src/middleware/auth.ts`                                                             |
+| M2    | `packages/storage/**`, `apps/api/src/routes/uploads.ts`, `apps/api/src/jobs/cron-reconcile.ts`, `scripts/setup-r2-lifecycle.ts`                           |
+| M3    | `packages/scrubber/**`                                                                                                                                    |
+| M5    | `packages/observability/**`, `apps/api/src/routes/{traces,share,og,admin}.ts`, `apps/api/src/middleware/rateLimit.ts`                                     |
+| S1.5  | `apps/{api,viewer}/wrangler.jsonc`, `apps/api/src/{index.ts,middleware/security.ts,middleware/requestId.ts}`, minimal `apps/viewer/src/index.ts`          |
+| M4    | `apps/viewer/src/**` (hardening), `apps/viewer/public/embed.{html,js}`                                                                                    |
+| M7    | `apps/web/**` except `apps/web/package.json`                                                                                                              |
+| S2    | final `apps/api/src/index.ts`, `.github/workflows/ci.yml`, `tests/e2e/**`, `scripts/bench-stream-cpu.ts`                                                  |
 
 Package-local `tsconfig.json`, `vitest.config.ts`, and `test/**` belong to the owner of that
 package's source. API route tests live under `apps/api/test/<module>/` and are owned by the
@@ -92,7 +93,11 @@ avoids fetching the pinned commit from GitHub. The VizTracer repo is read-only t
 - Worker binding types (`AppEnv`, `ViewerEnv`) live in `@vt/contracts/env` so browser code never
   pulls in `@cloudflare/workers-types`.
 - Timestamps are Unix epoch milliseconds, except ticket `exp` (seconds).
-- Logs must never contain share tokens, tickets, delete tokens, cookies, or OAuth secrets.
+- Logs must never contain share tokens, tickets, delete tokens, access tokens (`vt_pat_…`), cookies, or
+  OAuth secrets.
+- A Personal Access Token reaches only the routes in `TOKEN_ROUTE_POLICY`
+  (`apps/api/src/middleware/auth.ts`). A new route is closed to tokens until it is listed there; never
+  list admin, account, token-management or `/api/auth/*` routes.
 - Keep tests few and high-value, against public APIs. Large fixtures are generated at test time
   (deterministically) under `packages/test-fixtures/generated/` (git-ignored), never committed.
 - Commit only when your stage's verification command is green, `pnpm lint` passes, and

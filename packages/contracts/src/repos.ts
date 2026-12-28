@@ -2,6 +2,8 @@ import { buildShareUrl } from "./http";
 import type { TierLimits } from "./limits";
 import type {
   AbuseReportView,
+  ApiTokenScope,
+  ApiTokenView,
   ListTracesQuery,
   PublicTraceMeta,
   ReportReason,
@@ -309,9 +311,72 @@ export interface UserRepo {
    * profile does not exist. Caller: `R2.delete(keys)` → `traces.markPurgedBatch(ids)` → `finalizeAccountDeletion`.
    */
   beginAccountDeletion(userId: string, now: number): Promise<{ toPurge: PurgeCandidate[] } | null>;
+  // (`beginAccountDeletion` also deletes the user's `api_tokens` in the same batch.)
   /** §13.2C step 5: delete the actor's daily counters and the `users` row (cascades sessions/accounts/profile). */
   finalizeAccountDeletion(userId: string): Promise<boolean>;
   getAdminOverviewRollups(now: number): Promise<AdminRollups>;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// ApiTokenRepo — Personal Access Tokens (PLAN §14.5). The secret itself is never stored, only its SHA-256.
+// ---------------------------------------------------------------------------------------------------------------
+
+/** An `api_tokens` row without its hash. `scopes` is the normalised stored form (write implies read). */
+export interface ApiTokenRecord {
+  id: string;
+  userId: string;
+  name: string;
+  tokenHint: string;
+  scopes: ApiTokenScope[];
+  expiresAt: number;
+  lastUsedAt: number | null;
+  createdAt: number;
+}
+
+export function toApiTokenView(rec: ApiTokenRecord): ApiTokenView {
+  return {
+    id: rec.id,
+    name: rec.name,
+    tokenHint: rec.tokenHint,
+    scopes: rec.scopes,
+    expiresAt: rec.expiresAt,
+    lastUsedAt: rec.lastUsedAt,
+    createdAt: rec.createdAt,
+  };
+}
+
+export interface CreateApiTokenInput {
+  id: string;
+  userId: string;
+  name: string;
+  /** Lowercase hex SHA-256 of the full secret. */
+  tokenHash: string;
+  tokenHint: string;
+  scopes: ApiTokenScope[];
+  expiresAt: number;
+  now: number;
+  maxTokens: number;
+}
+
+export type CreateApiTokenResult =
+  | { ok: true; token: ApiTokenRecord }
+  | { ok: false; code: "ACCOUNT_SUSPENDED" | "ACCOUNT_DELETING" }
+  | { ok: false; code: "QUOTA_EXCEEDED"; used: number; max: number };
+
+export interface ApiTokenRepo {
+  /**
+   * One conditional INSERT: succeeds only while the owner's profile is `active` AND they hold fewer than `maxTokens`
+   * tokens (expired ones count), so it cannot race the cap, suspension or account deletion.
+   */
+  createIfUnderCap(input: CreateApiTokenInput): Promise<CreateApiTokenResult>;
+  /** Newest first, including expired tokens. */
+  listByUser(userId: string): Promise<ApiTokenRecord[]>;
+  /** Revoke = delete. False if the token does not exist or belongs to someone else. */
+  deleteOwned(userId: string, id: string): Promise<boolean>;
+  /** Lookup by hash; null if unknown or `expires_at <= now`. */
+  findActiveByHash(tokenHash: string, now: number): Promise<ApiTokenRecord | null>;
+  /** Conditional UPDATE: only writes if `last_used_at` is null or at least `minIntervalMs` old. */
+  touchLastUsed(id: string, now: number, minIntervalMs: number): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

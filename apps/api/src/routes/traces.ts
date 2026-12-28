@@ -159,6 +159,8 @@ async function mayDelete(c: CoreContext, id: string): Promise<boolean> {
     if (user.status === "deleting") throw new ApiError("ACCOUNT_DELETING", "Account is being deleted");
     if (await traces.findOwnedById(user.id, id, now())) return true;
   }
+  // A Personal Access Token deletes only its owner's traces: no anonymous delete-token fallback (PLAN §14.5).
+  if (c.var.auth.token) return false;
   const token = c.req.header(HEADERS.DELETE_TOKEN);
   if (!token || token.length > 128) {
     if (!user) throw new ApiError("UNAUTHORIZED", "Sign in or provide a delete token");

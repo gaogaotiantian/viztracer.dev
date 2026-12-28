@@ -11,6 +11,14 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
 /** Safe page size for every Cron loop (PLAN §13.2D). */
 export const CRON_BATCH_SIZE = 50;
 
+// Personal Access Tokens for the VizTracer CLI (PLAN §14.5).
+export const API_TOKEN_PREFIX = "vt_pat_";
+export const MAX_API_TOKENS_PER_USER = 10;
+export const API_TOKEN_MAX_EXPIRY_DAYS = 365;
+export const API_TOKEN_DEFAULT_EXPIRY_DAYS = 90;
+/** `last_used_at` is refreshed at most once per this interval, so token requests rarely write to D1. */
+export const API_TOKEN_TOUCH_INTERVAL_MS = 60 * 60 * 1000;
+
 export interface TierLimits {
   /** Maximum raw (uncompressed) trace size, never above MAX_DECOMPRESSED_BYTES_V1. */
   readonly maxRawBytes: number;

@@ -34,6 +34,20 @@ describe("logger redaction", () => {
     expect(out).toContain("/t/tr_01ARZ3NDEKTSV4RRFFQ69G5FAV");
   });
 
+  it("redacts personal access tokens wherever they appear", () => {
+    const secret = `vt_pat_${"A".repeat(43)}`;
+    const out = JSON.stringify(redact({ msg: `bad header ${secret}`, nested: [`x=${secret}&y=1`] }));
+    expect(out).not.toContain(secret);
+    expect(out).toContain("x=[redacted]&y=1");
+    expect(redact("GET /api/v1/share/AAAAAAAAAAAAAAAAAAAAAA/report failed")).toBe(
+      "GET /api/v1/share/[redacted]/report failed",
+    );
+    // Only `/t/tr_<id>` is a public route; a share token that happens to start with `tr_` is still a secret.
+    expect(
+      redact("/s/tr_AAAAAAAAAAAAAAAAAAA /api/v1/share/tr_AAAAAAAAAAAAAAAAAAA /t/tr_AAAAAAAAAAAAAAAAAAA"),
+    ).toBe("/s/[redacted] /api/v1/share/[redacted] /t/tr_AAAAAAAAAAAAAAAAAAA");
+  });
+
   it("createLogger writes one redacted JSON line", () => {
     const spy = vi.spyOn(console, "log").mockImplementation(() => {});
     createLogger({ base: { service: "api" }, now: () => 5 }).log("warn", "hit /s/secrettoken", {

@@ -105,6 +105,8 @@ export function createUserRepo(db: D1Database): UserRepo {
         userId,
         now,
       ),
+      // 4. Revoke CLI access tokens at once (kept last so the result indexes above stay put).
+      q("DELETE FROM api_tokens WHERE user_id = ?1", userId),
     ]);
     if (!flip || flip.meta.changes === 0) return null;
     return { toPurge: (sel?.results ?? []).map((r) => ({ id: r.id, r2Key: r.r2_key })) };

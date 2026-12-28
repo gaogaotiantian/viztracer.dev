@@ -57,6 +57,8 @@ export function decodeUploadMeta(header: string | null | undefined): UploadHeade
 export const ROUTE_PATTERNS = {
   auth: "/api/auth/*",
   me: "/api/v1/me",
+  tokens: "/api/v1/tokens",
+  token: "/api/v1/tokens/:id",
   uploads: "/api/v1/uploads",
   traces: "/api/v1/traces",
   trace: "/api/v1/traces/:id",
@@ -80,6 +82,8 @@ const e = encodeURIComponent;
 /** Concrete paths (path only, no origin) for the app origin. */
 export const apiPaths = {
   me: () => "/api/v1/me",
+  tokens: () => "/api/v1/tokens",
+  token: (id: string) => `/api/v1/tokens/${e(id)}`,
   uploads: () => "/api/v1/uploads",
   traces: () => "/api/v1/traces",
   trace: (id: string) => `/api/v1/traces/${e(id)}`,

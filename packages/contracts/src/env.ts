@@ -4,6 +4,8 @@
 //   const app = new Hono<{ Bindings: AppEnv; Variables: AppVariables }>();
 // Middleware sets `c.set("requestId" | "auth" | "services", …)`; handlers read `c.var.services.traces` etc.
 import type {
+  ApiTokenRepo,
+  AuthTokenInfo,
   Clock,
   GuardrailService,
   ModerationRepo,
@@ -55,8 +57,13 @@ export interface AuthContext {
   user: UserProfile | null;
   sessionId: string | null;
   ipPrefixHash: string; // SHA-256(normalized IPv6 /64 or IPv4 /32 + IP_HASH_SALT + utcDay)
-  /** `user !== null && ADMIN_USER_IDS.includes(user.id)`; always false for anonymous. Same value as `user.isAdmin`. */
+  /**
+   * `user !== null && ADMIN_USER_IDS.includes(user.id)`; always false for anonymous AND for token-authenticated
+   * requests. Same value as `user.isAdmin`.
+   */
   isAdmin: boolean;
+  /** Non-null iff the request was authenticated by a Personal Access Token (then `sessionId` is null). PLAN §14.5. */
+  token: AuthTokenInfo | null;
 }
 
 /** Everything routes need, injected once per request by the app factory (S1.5 / S2 wiring; tests pass fakes). */
@@ -64,6 +71,7 @@ export interface AppServices {
   traces: TraceRepo;
   users: UserRepo;
   moderation: ModerationRepo;
+  apiTokens: ApiTokenRepo;
   tickets: TicketService;
   obs: ObservabilitySink;
   turnstile: TurnstileVerifier;

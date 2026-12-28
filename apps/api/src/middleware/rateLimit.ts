@@ -63,6 +63,10 @@ export const actorKey = (c: Ctx): string =>
  */
 export const RATE_LIMIT_POLICY = {
   auth: { binding: "RL_API", key: ipKey },
+  // Every request carrying `Authorization`, counted per IP prefix before the token lookup (PLAN §14.5).
+  "token:auth": { binding: "RL_API", key: ipKey },
+  "tokens:read": { binding: "RL_API", key: userKey },
+  "tokens:write": { binding: "RL_UPLOAD", key: userKey },
   me: { binding: "RL_API", key: ipKey },
   "me:delete": { binding: "RL_UPLOAD", key: userKey },
   upload: { binding: "RL_UPLOAD", key: actorKey },

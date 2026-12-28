@@ -15,12 +15,15 @@ const TICKET_RE = /\bv1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g;
 const URL_SECRET_RE =
   /(\/(?:s|api\/v1\/share|dl|t(?!\/tr_[0-9A-Za-z_-]{10,32}(?![0-9A-Za-z_-])))\/)[^/\s?#"'&]+/g;
 const BEARER_RE = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi;
+// Personal Access Tokens (`vt_pat_<base64url>`), wherever they appear.
+const PAT_RE = /vt_pat_[A-Za-z0-9_-]+/g;
 
 export function redactString(s: string): string {
   return s
     .replace(TICKET_RE, REDACTED)
     .replace(URL_SECRET_RE, `$1${REDACTED}`)
-    .replace(BEARER_RE, `$1 ${REDACTED}`);
+    .replace(BEARER_RE, `$1 ${REDACTED}`)
+    .replace(PAT_RE, REDACTED);
 }
 
 const MAX_DEPTH = 8;
