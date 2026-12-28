@@ -15,24 +15,13 @@ import {
   type UserProfile,
 } from "@vt/contracts";
 import { Hono } from "hono";
+import { requireDisplayedAccount } from "../middleware/auth";
 import { limit } from "../middleware/rateLimit";
 import { type CoreContext, type CoreEnv, parseJsonBody, parseOr404, requireUser } from "./core-util";
 
 function requireSessionUser(c: CoreContext, opts: { allowSuspended?: boolean } = {}): UserProfile {
   if (c.var.auth.token) throw new ApiError("FORBIDDEN", "Access tokens cannot manage access tokens");
   return requireUser(c, opts);
-}
-
-/**
- * Every token-management request names the account the page is showing. If the session now belongs to another account
- * (signed in as someone else in another tab), nothing is listed, created or deleted for that other account.
- */
-function requireDisplayedAccount(user: UserProfile, displayed: string | undefined): void {
-  if (displayed !== user.id) {
-    throw new ApiError("FORBIDDEN", "You are signed in as a different account", {
-      reason: "account_mismatch",
-    });
-  }
 }
 
 export function createTokenRoutes(): Hono<CoreEnv> {
