@@ -294,7 +294,7 @@ export function AdminPage() {
                         title: "Take down trace",
                         target: r.traceId,
                         danger: true,
-                        owner: r.traceOwnerId !== null,
+                        owner: r.traceOwnerId !== null && r.traceOwnerId !== me?.user?.id,
                         run: (reason, suspendOwner) =>
                           api.admin.takedown(r.traceId, { reason, suspendOwner }),
                       })
