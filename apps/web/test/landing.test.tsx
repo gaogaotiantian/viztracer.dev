@@ -85,6 +85,25 @@ it("preserves the sign-in callback and displays provider errors", async () => {
   expect(view.container.querySelector('[role="alert"]')?.textContent).toBe("Unable to sign in");
 });
 
+it("asks the provider to return failures to the same page and shows a fixed message for them", async () => {
+  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 500 }));
+  window.history.replaceState(null, "", "/settings?error=access_denied&error_description=Call+this+number");
+  try {
+    view = await render(<SignInButtons callbackURL="/settings" />);
+  } finally {
+    window.history.replaceState(null, "", "/");
+  }
+  expect(view.container.querySelector('[role="alert"]')?.textContent).toBe(
+    "Sign-in didn't complete. Please try again.",
+  );
+  await click(view.byTestId("sign-in-github"));
+  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
+    provider: "github",
+    callbackURL: "/settings",
+    errorCallbackURL: "/settings",
+  });
+});
+
 it("links from How it works to the public plan comparison and sign-in dialog", async () => {
   view = await renderDataRouter([
     {

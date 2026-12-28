@@ -260,3 +260,39 @@ it("disables incomplete OAuth providers while configured providers still redirec
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ url: expect.stringContaining("login.microsoftonline.com") });
 });
+
+it("sends every OAuth failure back to the app instead of Better Auth's own error page", async () => {
+  const t = makeTestApp(mount);
+  const vars = { GITHUB_CLIENT_ID: "id", GITHUB_CLIENT_SECRET: "secret" };
+  const open = (path: string, cookie = "") =>
+    t.request(path, { headers: { Cookie: cookie }, redirect: "manual" }, vars);
+  const expectAppError = (res: Response, pathname: string, error: string) => {
+    expect(res.status).toBe(302);
+    const location = new URL(res.headers.get("Location") ?? "", env.APP_ORIGIN);
+    expect(location.origin + location.pathname).toBe(env.APP_ORIGIN + pathname);
+    expect(location.searchParams.get("error")).toBe(error);
+  };
+
+  // Cancelled at the provider: the state is known, so the user returns to the page they started from.
+  const start = await t.request(
+    "/api/auth/sign-in/social",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: "github", callbackURL: "/settings", errorCallbackURL: "/settings" }),
+    },
+    vars,
+  );
+  const { url } = (await start.json()) as { url: string };
+  const state = new URL(url).searchParams.get("state");
+  const cookie = start.headers
+    .getSetCookie()
+    .map((c) => c.split(";")[0])
+    .join("; ");
+  const cancelled = "/api/auth/callback/github?error=access_denied&error_description=Hello";
+  expectAppError(await open(`${cancelled}&state=${state}`, cookie), "/settings", "access_denied");
+
+  expectAppError(await open(`${cancelled}&state=forged`), "/dashboard", "state_mismatch");
+  expectAppError(await open(cancelled), "/dashboard", "state_not_found");
+  expectAppError(await open("/api/auth/error?error=x&error_description=Hello"), "/dashboard", "x");
+});

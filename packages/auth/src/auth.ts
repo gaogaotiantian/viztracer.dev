@@ -41,6 +41,9 @@ export function createAuth(env: AppEnv, opts: CreateAuthOptions = {}) {
     secret: env.BETTER_AUTH_SECRET,
     trustedOrigins: [env.APP_ORIGIN],
     telemetry: { enabled: false },
+    // OAuth failures without a usable state (and /api/auth/error itself) go to the app, which shows a fixed message;
+    // Better Auth's own page prints `error_description` from the URL.
+    onAPIError: { errorURL: `${env.APP_ORIGIN}/dashboard` },
     database: drizzleAdapter(createDb(env.DB), { provider: "sqlite", usePlural: true, schema: authSchema }),
     emailAndPassword: { enabled: false },
     socialProviders: {
