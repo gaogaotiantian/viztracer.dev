@@ -3,6 +3,7 @@ import { UploadIcon } from "./icons";
 
 export function Dropzone({ onFile }: { onFile(file: File): void }) {
   const [over, setOver] = useState(false);
+  const [tooMany, setTooMany] = useState(false);
   const id = useId();
   return (
     <label
@@ -15,6 +16,8 @@ export function Dropzone({ onFile }: { onFile(file: File): void }) {
       onDrop={(e) => {
         e.preventDefault();
         setOver(false);
+        setTooMany(e.dataTransfer.files.length > 1);
+        if (e.dataTransfer.files.length > 1) return;
         const file = e.dataTransfer.files[0];
         if (file) onFile(file);
       }}
@@ -29,6 +32,11 @@ export function Dropzone({ onFile }: { onFile(file: File): void }) {
       </span>
       <span className="text-lg font-semibold text-slate-900">Drop a VizTracer trace here</span>
       <span className="mt-2 text-sm text-slate-500">or click to browse · .json or .json.gz</span>
+      {tooMany && (
+        <span role="alert" className="mt-2 text-sm font-medium text-red-700">
+          Only one trace can be opened at a time. Please drop a single file.
+        </span>
+      )}
       <input
         id={id}
         type="file"

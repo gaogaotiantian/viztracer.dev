@@ -6,7 +6,7 @@ import {
   TIER_LIMITS,
   type UploadResponse,
 } from "@vt/contracts";
-import { type ComponentType, useCallback, useEffect, useRef, useState } from "react";
+import { type ComponentType, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useBlocker, useNavigate } from "react-router";
 import { api as defaultApi, errorMessage } from "../lib/api";
 import { formatBytes } from "../lib/format";
@@ -20,6 +20,7 @@ import {
   getScrubberClient,
   type ScrubberClient,
   ScrubberClientError,
+  ScrubberWorkerError,
   type ScrubPhase,
 } from "../lib/scrubberClient";
 import { defaultTitle, uploadPrepared } from "../lib/upload";
@@ -27,7 +28,7 @@ import { Dropzone } from "./Dropzone";
 import { PrivacySettings } from "./PrivacySettings";
 import { TurnstileWidget, type TurnstileWidgetProps } from "./TurnstileWidget";
 import { UploadProgress } from "./UploadProgress";
-import { Button, CopyField, ErrorText, Notice, SectionTitle } from "./ui";
+import { Button, CopyField, ErrorText, LinkButton, Notice, SectionTitle } from "./ui";
 
 export interface UploadPanelDeps {
   scrubber?: ScrubberClient;
@@ -39,8 +40,17 @@ type Stage =
   | { kind: "idle" }
   | { kind: "working"; label: string; percent: number | null }
   | { kind: "uploading" }
-  | { kind: "done"; result: UploadResponse; anonymizedPrefix: string | null }
-  | { kind: "error"; message: string; unsupported: boolean; retryable: boolean; signIn?: boolean };
+  | { kind: "done"; result: UploadResponse; anonymizedPrefix: string | null; tokenSaved: boolean }
+  | {
+      kind: "error";
+      message: string;
+      unsupported: boolean;
+      retryable: boolean;
+      signIn?: boolean;
+      reload?: boolean;
+    };
+
+const VERIFYING = "Verifying…";
 
 const PHASE_LABEL: Record<ScrubPhase, string> = {
   decompressing: "Decompressing",
@@ -55,9 +65,18 @@ function preventUnload(event: BeforeUnloadEvent) {
   event.returnValue = "";
 }
 
+/** The delete token exists only on this page, so leaving before it is copied needs an explicit yes. */
+export function confirmTokenLoss(): boolean {
+  return window.confirm(
+    "You haven't copied the delete token. Without it you can't delete this upload before it expires. Leave anyway?",
+  );
+}
+
 export function UploadPanel({
   file,
   me,
+  sessionFailed = false,
+  onRetrySession,
   options,
   onOptionsChange,
   onFile,
@@ -65,10 +84,14 @@ export function UploadPanel({
   onView,
   onSignIn,
   onUploadingChange,
+  onUnsavedTokenChange,
   deps = {},
 }: {
   file: File | null;
   me: MeResponse | null;
+  /** The account request failed. Uploading waits until a retry succeeds. */
+  sessionFailed?: boolean;
+  onRetrySession?(): Promise<void>;
   options: PrivacyOptions;
   onOptionsChange(options: PrivacyOptions): void;
   onFile(file: File): void;
@@ -76,6 +99,7 @@ export function UploadPanel({
   onView(file: File): void;
   onSignIn(): void;
   onUploadingChange?(uploading: boolean): void;
+  onUnsavedTokenChange?(unsaved: boolean): void;
   deps?: UploadPanelDeps;
 }) {
   const client = deps.api ?? defaultApi;
@@ -91,7 +115,18 @@ export function UploadPanel({
   const tokenRef = useRef<string | null>(null);
   const verificationError = useRef<string | null>(null);
   const verification = useRef<{ resolve(token: string): void; reject(error: Error): void } | null>(null);
-  const blocker = useBlocker(useCallback(() => uploadingRef.current, []));
+  const unsavedTokenRef = useRef(false);
+  const unsavedToken =
+    stage.kind === "done" && anonymous && Boolean(stage.result.anonDeleteToken) && !stage.tokenSaved;
+  unsavedTokenRef.current = unsavedToken;
+  const blocker = useBlocker(
+    useCallback(() => uploadingRef.current || (unsavedTokenRef.current && !confirmTokenLoss()), []),
+  );
+  const [retryingSession, setRetryingSession] = useState(false);
+  const offline = file !== null && me === null && sessionFailed;
+  const stageView = useRef<HTMLDivElement>(null);
+  const screen = offline ? "offline" : stage.kind;
+  const previousScreen = useRef(screen);
 
   const cancelOperation = useCallback(() => {
     const operation = operationRef.current;
@@ -118,6 +153,29 @@ export function UploadPanel({
     onUploadingChange?.(stage.kind === "uploading");
     return () => onUploadingChange?.(false);
   }, [stage.kind, onUploadingChange]);
+
+  useEffect(() => {
+    onUnsavedTokenChange?.(unsavedToken);
+    if (!unsavedToken) return;
+    const warn = (event: BeforeUnloadEvent) => preventUnload(event);
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      onUnsavedTokenChange?.(false);
+    };
+  }, [unsavedToken, onUnsavedTokenChange]);
+  // When a stage change removed the focused control, move focus to what replaced it.
+  useLayoutEffect(() => {
+    if (previousScreen.current === screen) return;
+    previousScreen.current = screen;
+    if (document.activeElement !== document.body) return;
+    if (screen === "working" || screen === "uploading") return;
+    const target =
+      screen === "idle"
+        ? stageView.current?.querySelector<HTMLElement>("input[type=file]")
+        : stageView.current;
+    target?.focus({ preventScroll: true });
+  }, [screen]);
 
   const acceptToken = useCallback((token: string | null) => {
     tokenRef.current = token;
@@ -203,7 +261,7 @@ export function UploadPanel({
           if (verificationError.current) throw new Error(verificationError.current);
           token = tokenRef.current;
           if (!token) {
-            setStage({ kind: "working", label: "Verifying…", percent: null });
+            setStage({ kind: "working", label: VERIFYING, percent: null });
             token = await new Promise<string>((resolve, reject) => {
               verification.current = { resolve, reject };
             });
@@ -230,6 +288,7 @@ export function UploadPanel({
           kind: "done",
           result,
           anonymizedPrefix: prepareOptions.scrub ? (prepareOptions.anonymizePathPrefix?.from ?? null) : null,
+          tokenSaved: false,
         });
         if (!isAnonymous) {
           await new Promise((resolve) => setTimeout(resolve, 250));
@@ -275,7 +334,14 @@ export function UploadPanel({
           } else if (signIn) {
             message = `${message} ${signInMessage}`;
           }
-          setStage({ kind: "error", message, unsupported: false, retryable, signIn });
+          setStage({
+            kind: "error",
+            message,
+            unsupported: false,
+            retryable,
+            signIn,
+            reload: error instanceof ScrubberWorkerError,
+          });
         }
       } finally {
         if (operationRef.current === operation) {
@@ -306,7 +372,7 @@ export function UploadPanel({
   }, [file, me, options, start]);
 
   function reset() {
-    if (uploadingRef.current) return;
+    if (uploadingRef.current || (unsavedToken && !confirmTokenLoss())) return;
     cancelOperation();
     tokenRef.current = null;
     verificationError.current = null;
@@ -327,8 +393,30 @@ export function UploadPanel({
   const busy = stage.kind === "working" || stage.kind === "uploading";
   return (
     <div className="text-sm [&_input]:text-sm [&_label]:text-sm">
-      <div className="px-4 pb-5 sm:px-6 sm:pb-6">
-        {stage.kind === "idle" ? (
+      <div ref={stageView} tabIndex={-1} className="px-4 pb-5 outline-none sm:px-6 sm:pb-6">
+        {offline ? (
+          <section className="space-y-4 px-1 py-2 sm:px-2">
+            <SectionTitle>Couldn't start the upload</SectionTitle>
+            <ErrorText>We couldn't reach the server. Check your connection and try again.</ErrorText>
+            <div className="flex flex-wrap gap-3">
+              <Button
+                variant="secondary"
+                aria-disabled={retryingSession}
+                onClick={async () => {
+                  if (retryingSession) return;
+                  setRetryingSession(true);
+                  await onRetrySession?.();
+                  setRetryingSession(false);
+                }}
+              >
+                {retryingSession ? "Trying again…" : "Try again"}
+              </Button>
+              <Button variant="ghost" onClick={reset}>
+                Choose another file
+              </Button>
+            </div>
+          </section>
+        ) : stage.kind === "idle" ? (
           <Dropzone onFile={onFile} />
         ) : stage.kind === "working" || stage.kind === "uploading" ? (
           <div className="flex min-h-50 flex-col items-center justify-center gap-3 px-4 py-3">
@@ -337,6 +425,11 @@ export function UploadPanel({
               percent={stage.kind === "uploading" ? null : stage.percent}
             />
             <p className="max-w-full truncate text-sm text-slate-500">{file?.name}</p>
+            {stage.kind === "working" && stage.label === VERIFYING && (
+              <p className="text-center text-sm text-slate-700">
+                Checking that you're not a robot. If a checkbox appears below, please tick it.
+              </p>
+            )}
             {stage.kind === "working" ? (
               <Button variant="secondary" onClick={reset}>
                 Cancel
@@ -366,6 +459,9 @@ export function UploadPanel({
                     label="Delete token"
                     value={stage.result.anonDeleteToken}
                     testId="delete-token"
+                    onCopied={() =>
+                      setStage((prev) => (prev.kind === "done" ? { ...prev, tokenSaved: true } : prev))
+                    }
                   />
                 </>
               )}
@@ -380,14 +476,14 @@ export function UploadPanel({
                   Upload another trace
                 </Button>
                 {stage.result.shareUrl && (
-                  <Button
+                  <LinkButton
                     data-testid="view-link"
-                    onClick={() =>
-                      navigate(new URL(stage.result.shareUrl ?? "/", window.location.origin).pathname)
-                    }
+                    href={new URL(stage.result.shareUrl, window.location.origin).pathname}
+                    target="_blank"
+                    rel="noreferrer noopener"
                   >
                     Open trace
-                  </Button>
+                  </LinkButton>
                 )}
               </div>
             </section>
@@ -430,6 +526,7 @@ export function UploadPanel({
             </div>
             <div className="flex flex-wrap gap-3">
               {stage.signIn && <Button onClick={onSignIn}>Sign in for free</Button>}
+              {stage.reload && <Button onClick={() => window.location.reload()}>Reload page</Button>}
               {stage.retryable && (
                 <Button variant="secondary" onClick={() => retry()}>
                   Try again
@@ -442,14 +539,11 @@ export function UploadPanel({
           </section>
         )}
       </div>
-      <PrivacySettings
-        options={options}
-        onChange={onOptionsChange}
-        anonymous={anonymous}
-        disabled={busy || stage.kind === "done"}
-      />
-      {stage.kind !== "done" && me && anonymous && file && (
-        <div className="px-4 sm:px-6">
+      {/* Mounted for the whole attempt: remounting would restart the challenge. */}
+      {busy && me && anonymous && file && (
+        <div
+          className={`flex justify-center px-4 sm:px-6 ${stage.kind === "working" && stage.label === VERIFYING ? "pb-5" : ""}`}
+        >
           <Turnstile
             key={widgetKey}
             onToken={acceptToken}
@@ -458,6 +552,12 @@ export function UploadPanel({
           />
         </div>
       )}
+      <PrivacySettings
+        options={options}
+        onChange={onOptionsChange}
+        anonymous={anonymous}
+        disabled={busy || stage.kind === "done"}
+      />
     </div>
   );
 }

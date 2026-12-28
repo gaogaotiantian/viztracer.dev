@@ -282,11 +282,13 @@ export function CopyField({
   value,
   testId,
   primary = false,
+  onCopied,
 }: {
   label: string;
   value: string;
   testId?: string;
   primary?: boolean;
+  onCopied?(): void;
 }) {
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
   const ref = useRef<HTMLInputElement>(null);
@@ -305,6 +307,9 @@ export function CopyField({
           data-testid={testId}
           className={`min-w-0 flex-1 ${FIELD_SM} bg-slate-50 font-mono text-xs`}
           onFocus={(e) => e.currentTarget.select()}
+          onCopy={({ currentTarget: el }) => {
+            if (el.selectionStart === 0 && el.selectionEnd === value.length) onCopied?.();
+          }}
         />
         <Button
           variant={primary ? "primary" : "secondary"}
@@ -313,6 +318,7 @@ export function CopyField({
             try {
               await navigator.clipboard.writeText(value);
               setCopyStatus("copied");
+              onCopied?.();
               setTimeout(() => setCopyStatus("idle"), 1500);
             } catch {
               setCopyStatus("failed");

@@ -199,5 +199,13 @@ test.describe("local zero-upload inspect (/embed)", () => {
     }
     await expect(page.getByTestId("upload-done")).toBeVisible({ timeout: 120_000 });
     await expect(page.getByTestId("delete-token")).not.toBeEmpty();
+    let warning = "";
+    page.once("dialog", (dialog) => {
+      warning = dialog.message();
+      void dialog.dismiss();
+    });
+    await page.getByTestId("mode-view").click();
+    expect(warning).toContain("delete token");
+    await expect(page.getByTestId("delete-token")).toBeVisible();
   });
 });
