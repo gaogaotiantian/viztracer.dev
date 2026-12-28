@@ -284,7 +284,8 @@ export function AdminPage() {
                     Restore
                   </Button>
                 )}
-                {(r.traceState === "active" || r.traceState === "quarantined") && (
+                {/* Also for deleted traces: takedown blocks the file from being uploaded again. */}
+                {r.traceState !== null && r.traceState !== "pending" && (
                   <Button
                     size="sm"
                     variant="danger-outline"
@@ -293,7 +294,7 @@ export function AdminPage() {
                         title: "Take down trace",
                         target: r.traceId,
                         danger: true,
-                        owner: r.traceOwnerId !== null,
+                        owner: r.traceOwnerId !== null && r.traceOwnerId !== me?.user?.id,
                         run: (reason, suspendOwner) =>
                           api.admin.takedown(r.traceId, { reason, suspendOwner }),
                       })

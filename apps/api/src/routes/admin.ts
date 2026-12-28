@@ -15,7 +15,9 @@ import {
   TakedownRequestSchema,
   TIER_LIMITS,
   TraceIdSchema,
+  type TraceRecord,
   type TraceRepo,
+  utcDay,
 } from "@vt/contracts";
 import { queryAnalytics30d } from "@vt/observability";
 import { Hono } from "hono";
@@ -196,8 +198,19 @@ export function createAdminRoutes(): Hono<CoreEnv> {
     const id = parseOr404(TraceIdSchema, c.req.param("traceId"));
     const input = await parseJsonBody(c, TakedownRequestSchema);
     const { traces, users, moderation, obs, now } = c.var.services;
-    const info = await traces.softDeleteTrace({ id, now: now(), includeQuarantined: true });
-    if (!info) throw new ApiError("NOT_FOUND", "Trace not found or not takedown-able");
+    if (input.suspendOwner && (await traces.findById(id))?.ownerId === adminId)
+      throw new ApiError("VALIDATION_ERROR", "Admins cannot suspend themselves");
+    let info: Pick<TraceRecord, "r2Key" | "ownerId" | "sha256"> | null = await traces.softDeleteTrace({
+      id,
+      now: now(),
+      includeQuarantined: true,
+    });
+    if (!info) {
+      // Already deleted (by its owner or by expiry): the row keeps the hash, so a re-upload can still be blocked.
+      const rec = await traces.findById(id);
+      if (rec?.state !== "deleted") throw new ApiError("NOT_FOUND", "Trace not found or not takedown-able");
+      info = rec;
+    }
     try {
       await c.env.TRACE_BUCKET.delete(info.r2Key);
       await traces.markPurgedBatch([id], now());
@@ -212,15 +225,17 @@ export function createAdminRoutes(): Hono<CoreEnv> {
       now: now(),
     });
     if (input.suspendOwner && info.ownerId) {
-      await users.setStatus(info.ownerId, "suspended", now());
+      const changed = await users.setStatus(info.ownerId, "suspended", now());
       await users.revokeSessions(info.ownerId);
-      await moderation.appendAuditLog({
-        adminId,
-        action: "suspend_user",
-        targetId: info.ownerId,
-        reason: `takedown ${id}: ${input.reason}`,
-        now: now(),
-      });
+      if (changed) {
+        await moderation.appendAuditLog({
+          adminId,
+          action: "suspend_user",
+          targetId: info.ownerId,
+          reason: `takedown ${id}: ${input.reason}`,
+          now: now(),
+        });
+      }
     }
     await moderation.resolveReportsForTrace({
       traceId: id,
@@ -267,9 +282,15 @@ export function createAdminRoutes(): Hono<CoreEnv> {
     if (input.suspended && userId === adminId)
       throw new ApiError("VALIDATION_ERROR", "Admins cannot suspend themselves");
     const { users, moderation, now } = c.var.services;
-    const changed = await users.setStatus(userId, input.suspended ? "suspended" : "active", now());
-    if (!changed) throw new ApiError("NOT_FOUND", "User not found or account is being deleted");
+    const status = input.suspended ? "suspended" : "active";
+    const changed = await users.setStatus(userId, status, now());
+    if (!changed) {
+      const found = await users.getProfileWithUsage(userId, { utcDay: utcDay(now()), isAdmin: false });
+      if (!found || found.user.status === "deleting")
+        throw new ApiError("NOT_FOUND", "User not found or account is being deleted");
+    }
     if (input.suspended) await users.revokeSessions(userId);
+    if (!changed) return c.json(OK);
     await moderation.appendAuditLog({
       adminId,
       action: input.suspended ? "suspend_user" : "unsuspend_user",
