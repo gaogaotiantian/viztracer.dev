@@ -11,7 +11,12 @@ const PROVIDER_ICONS = {
 };
 
 export function SignInButtons({ callbackURL = "/dashboard" }: { callbackURL?: string }) {
-  const [error, setError] = useState<string | null>(null);
+  // A failed OAuth redirect returns with `?error=…`. Anyone can craft that URL, so never show its text.
+  const [error, setError] = useState<string | null>(() =>
+    new URLSearchParams(window.location.search).has("error")
+      ? "Sign-in didn't complete. Please try again."
+      : null,
+  );
   return (
     <div className="space-y-3">
       {PROVIDERS.filter((provider) => provider.id !== "microsoft").map((provider) => {

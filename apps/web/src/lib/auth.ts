@@ -13,7 +13,7 @@ export async function signIn(provider: OAuthProvider, callbackURL = "/dashboard"
   const res = await fetch("/api/auth/sign-in/social", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ provider, callbackURL }),
+    body: JSON.stringify({ provider, callbackURL, errorCallbackURL: callbackURL }),
   });
   if (res.status === 404) {
     const error: unknown = await res.json().catch(() => null);
