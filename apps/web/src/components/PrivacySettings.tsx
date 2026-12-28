@@ -124,7 +124,7 @@ export function PrivacySettings({
               <PrivacySwitch
                 id={`${id}-paths`}
                 label="Anonymize paths"
-                description="Replace your local path prefix with <project>/"
+                description="Replace project, library and home folders in file paths with short names like <project>/"
                 checked={options.anonymize}
                 onChange={(checked) => onChange({ ...options, anonymize: checked })}
                 testId="anonymize-paths"
