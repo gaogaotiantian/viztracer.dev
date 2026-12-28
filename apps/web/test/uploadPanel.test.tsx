@@ -4,6 +4,7 @@ import {
   createApiClient,
   type MeResponse,
   type PrepareResult,
+  type ScrubberRequest,
   type UploadResponse,
 } from "@vt/contracts";
 import { act, useEffect, useState } from "react";
@@ -12,7 +13,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { TurnstileWidgetProps } from "../src/components/TurnstileWidget";
 import { UploadPanel, type UploadPanelDeps } from "../src/components/UploadPanel";
 import { buildPrepareOptions, DEFAULT_PRIVACY_OPTIONS } from "../src/lib/prepare";
-import { type ScrubberClient, ScrubberClientError } from "../src/lib/scrubberClient";
+import { type ScrubberClient, ScrubberClientError, type WorkerLike } from "../src/lib/scrubberClient";
 import { anonMe, inspectResult, traceItem, userMe } from "./fixtures";
 import { click, flush, type Rendered, renderDataRouter } from "./render";
 
@@ -23,6 +24,7 @@ afterEach(() => {
   view?.unmount();
   view = null;
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 const file = new File(['{"traceEvents":[]}'], "example.json");
 const prepared: PrepareResult = {
@@ -51,6 +53,13 @@ function ExpiringTurnstile({ onToken }: TurnstileWidgetProps) {
     onToken("initial-token");
   }, [onToken]);
   return null;
+}
+let widgetMounts = 0;
+function SilentTurnstile() {
+  useEffect(() => {
+    widgetMounts++;
+  }, []);
+  return <div data-testid="widget" />;
 }
 function fakes() {
   const api = createApiClient({ baseUrl: "", fetch: async () => new Response(null, { status: 500 }) });
@@ -300,7 +309,7 @@ it("cancels preparation and ignores its late result", async () => {
   expect(view.byTestId("dropzone-input")).not.toBeNull();
 });
 
-it("blocks navigation and unloading during upload, then releases both after success", async () => {
+it("blocks navigation and unloading during upload, then protects the delete token until it is copied", async () => {
   const { api, upload, scrubber } = fakes();
   let finish: (value: UploadResponse) => void = () => {};
   const pending = new Promise<UploadResponse>((resolve) => {
@@ -323,8 +332,30 @@ it("blocks navigation and unloading during upload, then releases both after succ
   expect(view.byTestId("delete-token")).not.toBeNull();
   const after = new Event("beforeunload", { cancelable: true });
   window.dispatchEvent(after);
-  expect(after.defaultPrevented).toBe(false);
+  expect(after.defaultPrevented).toBe(true);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   await click(view.byTestId("navigate-away"));
+  await click(button("Upload another trace"));
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(routed.router.state.location.pathname).toBe("/");
+  expect(view.byTestId("delete-token")).not.toBeNull();
+  expect(view.byTestId("view-link")?.getAttribute("target")).toBe("_blank");
+
+  const partial = view.byTestId("delete-token") as HTMLInputElement;
+  partial.setSelectionRange(0, 3);
+  await act(async () => {
+    partial.dispatchEvent(new Event("copy", { bubbles: true }));
+  });
+  await click(view.byTestId("navigate-away"));
+  expect(confirm).toHaveBeenCalledTimes(3);
+
+  vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
+  await click(view.byTestId("delete-token")?.parentElement?.querySelector("button") ?? null);
+  const copied = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(copied);
+  expect(copied.defaultPrevented).toBe(false);
+  await click(view.byTestId("navigate-away"));
+  expect(confirm).toHaveBeenCalledTimes(3);
   expect(routed.router.state.location.pathname).toBe("/other");
 });
 
@@ -360,6 +391,7 @@ it("waits for a current token if verification expires during preparation", async
     await pending;
   });
   expect(view.byTestId("upload-progress")?.textContent).toContain("Verifying…");
+  expect(view.container.textContent).toContain("If a checkbox appears below, please tick it.");
   expect(upload).not.toHaveBeenCalled();
   await act(async () => {
     updateToken("current-token");
@@ -383,4 +415,66 @@ it("inspects with the tier raw limit and invites anonymous users to sign in befo
   expect(button("Try again")).toBeNull();
   expect(scrubber.prepare).not.toHaveBeenCalled();
   expect(upload).not.toHaveBeenCalled();
+});
+
+it("keeps one verification widget above the privacy row and removes it when a file fails for good", async () => {
+  const { api, scrubber } = fakes();
+  let fail: (error: Error) => void = () => {};
+  scrubber.prepare.mockReturnValue({
+    promise: new Promise((_, reject) => {
+      fail = reject;
+    }),
+    cancel() {},
+  });
+  widgetMounts = 0;
+  view = await render(anonMe, { api, scrubber, Turnstile: SilentTurnstile });
+  const position = view
+    .byTestId("widget")
+    ?.compareDocumentPosition(view.byTestId("privacy-change") as HTMLElement);
+  expect(position).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(widgetMounts).toBe(1);
+  await act(async () => fail(new ScrubberClientError("INVALID_GZIP", "bad file")));
+  expect(view.byTestId("widget")).toBeNull();
+  expect(widgetMounts).toBe(1);
+});
+
+it("moves focus to the result and back to the file picker when the focused control disappears", async () => {
+  const { api, upload, scrubber } = fakes();
+  upload.mockRejectedValue(new Error("Network unavailable"));
+  view = await render(anonMe, { api, scrubber });
+  expect(document.activeElement?.getAttribute("tabindex")).toBe("-1");
+  expect(document.activeElement?.textContent).toContain("Upload couldn't finish");
+  button("Choose another file")?.focus();
+  await click(button("Choose another file"));
+  expect(document.activeElement).toBe(view.byTestId("dropzone-input"));
+});
+
+it("offers a reload when the scrubber worker fails and starts a new worker on retry", async () => {
+  const workers: FakeWorker[] = [];
+  class FakeWorker implements WorkerLike {
+    onError = () => {};
+    messages: ScrubberRequest[] = [];
+    terminate = vi.fn();
+    constructor() {
+      workers.push(this);
+    }
+    postMessage(message: ScrubberRequest) {
+      this.messages.push(message);
+    }
+    addEventListener(type: "message" | "error", listener: (event: never) => void) {
+      if (type === "error") this.onError = listener as () => void;
+    }
+  }
+  vi.stubGlobal("Worker", FakeWorker);
+  view = await render(userMe, { api: fakes().api });
+  expect(view.byTestId("upload-progress")?.textContent).toContain("Checking trace");
+  await act(async () => workers[0]?.onError());
+  expect(view.container.textContent).toContain("This page may be out of date. Please reload it");
+  expect(button("Reload page")).not.toBeNull();
+  expect(workers[0]?.terminate).toHaveBeenCalled();
+  await click(button("Try again"));
+  expect(workers).toHaveLength(2);
+  expect(workers[1]?.messages[0]?.type).toBe("INSPECT");
+  // Leave no shared fake worker behind.
+  await act(async () => workers[1]?.onError());
 });

@@ -22,6 +22,14 @@ export class ScrubberClientError extends Error {
   }
 }
 
+/** The worker script could not load (e.g. a tab left open across a deploy) or crashed. */
+export class ScrubberWorkerError extends Error {
+  constructor() {
+    super("The trace could not be processed. This page may be out of date. Please reload it and try again.");
+    this.name = "ScrubberWorkerError";
+  }
+}
+
 export interface ScrubberTask<T> {
   promise: Promise<T>;
   cancel(): void;
@@ -41,12 +49,14 @@ export interface ScrubberClient {
 export interface WorkerLike {
   postMessage(message: ScrubberRequest): void;
   addEventListener(type: "message", listener: (ev: MessageEvent<ScrubberResponse>) => void): void;
+  addEventListener(type: "error", listener: () => void): void;
 }
 
 let counter = 0;
 const nextId = () => `req_${Date.now().toString(36)}_${(counter++).toString(36)}`;
 
-export function createScrubberClient(worker: WorkerLike): ScrubberClient {
+export function createScrubberClient(worker: WorkerLike, onFailed?: () => void): ScrubberClient {
+  let failed = false;
   const pending = new Map<
     string,
     { resolve(v: unknown): void; reject(e: unknown): void; onProgress: ProgressFn | undefined }
@@ -64,7 +74,15 @@ export function createScrubberClient(worker: WorkerLike): ScrubberClient {
     else p.resolve(msg.result);
   });
 
+  worker.addEventListener("error", () => {
+    failed = true;
+    for (const p of pending.values()) p.reject(new ScrubberWorkerError());
+    pending.clear();
+    onFailed?.();
+  });
+
   function start<T>(build: (id: string) => ScrubberRequest, onProgress?: ProgressFn): ScrubberTask<T> {
+    if (failed) return { promise: Promise.reject(new ScrubberWorkerError()), cancel() {} };
     const id = nextId();
     const promise = new Promise<T>((resolve, reject) => {
       pending.set(id, { resolve: (v) => resolve(v as T), reject, onProgress });
@@ -93,7 +111,11 @@ let shared: ScrubberClient | null = null;
 export function getScrubberClient(): ScrubberClient {
   if (!shared) {
     const worker = new Worker(new URL("../workers/scrubber.worker.ts", import.meta.url), { type: "module" });
-    shared = createScrubberClient(worker);
+    // Drop a failed worker so the next attempt starts a new one.
+    shared = createScrubberClient(worker, () => {
+      worker.terminate();
+      shared = null;
+    });
   }
   return shared;
 }

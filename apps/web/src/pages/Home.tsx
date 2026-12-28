@@ -5,7 +5,7 @@ import { Dropzone } from "../components/Dropzone";
 import { LockIcon } from "../components/icons";
 import type { LayoutContext } from "../components/Layout";
 import { TRACE_CARD_FOOTER_ROW } from "../components/PrivacySettings";
-import { UploadPanel } from "../components/UploadPanel";
+import { confirmTokenLoss, UploadPanel } from "../components/UploadPanel";
 import { Button, CARD, Segmented, textLink } from "../components/ui";
 import { LocalViewer } from "../components/ViewerIframe";
 import { ViewerToolbar } from "../components/ViewerToolbar";
@@ -27,7 +27,7 @@ function savedMode(): Mode {
 }
 
 export function HomePage() {
-  const { me } = useSession();
+  const { me, error, refresh } = useSession();
   const { openSignIn, setImmersive } = useOutletContext<LayoutContext>();
   const location = useLocation();
   const navigate = useNavigate();
@@ -36,6 +36,7 @@ export function HomePage() {
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [localFile, setLocalFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [unsavedToken, setUnsavedToken] = useState(false);
   const backButton = useRef<HTMLButtonElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const wasViewing = useRef(false);
@@ -44,6 +45,7 @@ export function HomePage() {
 
   function chooseMode(next: Mode) {
     if (next === mode) return;
+    if (unsavedToken && !confirmTokenLoss()) return;
     setMode(next);
     setUploadFile(null);
     try {
@@ -57,6 +59,20 @@ export function HomePage() {
     chooseMode("view");
     navigate("/", { state: { viewing: true } });
   }
+  // A file dropped beside the drop area would otherwise replace this page.
+  useEffect(() => {
+    function ignoreFile(event: DragEvent) {
+      if (event.defaultPrevented || !event.dataTransfer?.types.includes("Files")) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "none";
+    }
+    window.addEventListener("dragover", ignoreFile);
+    window.addEventListener("drop", ignoreFile);
+    return () => {
+      window.removeEventListener("dragover", ignoreFile);
+      window.removeEventListener("drop", ignoreFile);
+    };
+  }, []);
   // The full-window viewer covers the page: keep the header and footer out of the tab order
   // and move focus into the toolbar. Closing it returns focus to the drop area.
   useEffect(() => {
@@ -90,6 +106,7 @@ export function HomePage() {
                 navigate("/", { replace: true });
                 chooseMode("upload");
                 setUploadFile(localFile);
+                setLocalFile(null);
               }}
             >
               Upload &amp; share
@@ -136,13 +153,20 @@ export function HomePage() {
                   <UploadPanel
                     file={uploadFile}
                     me={me}
+                    sessionFailed={error !== null}
+                    onRetrySession={refresh}
                     options={options}
                     onOptionsChange={setOptions}
-                    onFile={setUploadFile}
+                    onFile={(file) => {
+                      // Browser history must not reopen an earlier local view: leaving it would upload again.
+                      setLocalFile(null);
+                      setUploadFile(file);
+                    }}
                     onReset={() => setUploadFile(null)}
                     onView={openLocally}
                     onSignIn={openSignIn}
                     onUploadingChange={setUploading}
+                    onUnsavedTokenChange={setUnsavedToken}
                   />
                 ) : (
                   <>
