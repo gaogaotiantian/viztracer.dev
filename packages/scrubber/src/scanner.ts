@@ -80,8 +80,9 @@ interface InternEntry {
   id: number;
 }
 
-const decoder = new TextDecoder("utf-8");
+const decoder = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true }); // U+FEFF inside a string is content
 const encoder = new TextEncoder();
+const BOM = [0xef, 0xbb, 0xbf];
 const QUOTE = new Uint8Array([34]);
 
 export function unescapeJsonString(s: string): string {
@@ -165,6 +166,7 @@ export class JsonScanner {
   /** Total bytes fed so far. */
   bytesIn = 0;
   private chunkBase = 0;
+  private bomLen = 0;
 
   private st = ST_TOP;
   private dropping = false;
@@ -289,6 +291,13 @@ export class JsonScanner {
         i++;
         continue;
       }
+      if (this.st === ST_TOP && c === BOM[this.bomLen] && this.bomLen === this.chunkBase + i) {
+        // Leading UTF-8 byte order mark: skipped, and left out of the output.
+        this.bomLen++;
+        i++;
+        this.copyFrom = i;
+        continue;
+      }
       this.fail(i, `unexpected byte 0x${c.toString(16)}`);
     }
     return this.endChunk(buf, n);
@@ -374,6 +383,7 @@ export class JsonScanner {
 
   private open(isObject: boolean, pos: number): void {
     if (this.st === ST_TOP) {
+      if (this.bomLen % BOM.length !== 0) this.fail(pos, "incomplete byte order mark");
       if (!isObject) throw new ScrubberError("INVALID_TRACE_JSON", "Trace JSON must be an object.");
     } else {
       this.checkValueAllowed(pos);

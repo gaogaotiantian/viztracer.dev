@@ -106,6 +106,11 @@ describe("helpers", () => {
     expect(compareSemver("2.0", "2.0.0")).toBe(0);
     expect(compareSemver("2.0.0rc1", "2.0.0")).toBe(-1);
     expect(compareSemver("2.0.0+local", "2.0.0")).toBe(0);
+    expect(compareSemver("2.0.0.post1", "2.0.0")).toBe(1);
+    expect(compareSemver("2.0.0.post1", "2.0.0.post10")).toBe(-1);
+    expect(compareSemver("2.0.0.post1", "2.0.1rc1")).toBe(-1);
+    expect(isScrubSupportedVersion("2.0.0.post1")).toBe(true);
+    expect(isScrubSupportedVersion("2.0.0rc1.post1")).toBe(false);
     expect(isScrubSupportedVersion("2.0.0")).toBe(true);
     expect(isScrubSupportedVersion("2.10.1")).toBe(true);
     expect(isScrubSupportedVersion("1.1.1")).toBe(false);

@@ -47,7 +47,7 @@ describe.skipIf(skipLarge)("large trace (25 MiB gz / 250 MiB raw)", () => {
         {
           scrub: true,
           stripSourceCode: true,
-          anonymizePathPrefix: { from: info.detectedPathPrefix ?? "/home/alice/proj/", to: "<project>/" },
+          anonymizePaths: true,
         },
         { inspect: info },
       );
