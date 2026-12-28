@@ -80,6 +80,7 @@ export function toPublicTraceMeta(rec: TraceRecord): PublicTraceMeta {
     summary: rec.summary,
     expiresAt: rec.expiresAt,
     createdAt: rec.createdAt,
+    hasDeleteToken: rec.ownerId === null && rec.anonDeleteHash !== null,
   };
 }
 
