@@ -91,7 +91,7 @@ it.each(["/s/token", "/t/trace"])(
     const offline = new TypeError("Failed to fetch");
     vi.spyOn(api, "getShare")
       .mockRejectedValueOnce(offline)
-      .mockResolvedValue({ trace, ...urls });
+      .mockResolvedValue({ trace: { ...trace, hasDeleteToken: false }, ...urls });
     vi.spyOn(api, "getTrace").mockRejectedValueOnce(offline).mockResolvedValue({ trace, viewCount: null });
     vi.spyOn(api, "mintTicket").mockResolvedValue(urls);
     view = await renderDataRouter([
