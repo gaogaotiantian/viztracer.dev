@@ -14,6 +14,9 @@ import {
   type CreateReportRequestInput,
   type CreateReportResponse,
   CreateReportResponseSchema,
+  type DeviceUserCodeRequestInput,
+  type DeviceVerifyResponse,
+  DeviceVerifyResponseSchema,
   type DismissReportRequestInput,
   type GetTraceResponse,
   GetTraceResponseSchema,
@@ -98,6 +101,10 @@ export interface ApiClient {
   /** `userId` is the account the page shows; the server refuses (403, `details.reason: "account_mismatch"`) if the session is another account's. */
   listTokens(userId: string): Promise<ListApiTokensResponse>;
   createToken(body: CreateApiTokenRequestInput): Promise<CreateApiTokenResponse>;
+  /** CLI browser login, browser side (PLAN §14.6): look up a code, then approve or deny it. */
+  verifyDeviceCode(body: DeviceUserCodeRequestInput): Promise<DeviceVerifyResponse>;
+  approveDeviceCode(body: DeviceUserCodeRequestInput): Promise<DeviceVerifyResponse>;
+  denyDeviceCode(body: DeviceUserCodeRequestInput): Promise<DeviceVerifyResponse>;
   deleteToken(userId: string, id: string): Promise<void>;
   upload(input: UploadInput): Promise<UploadResponse>;
   listTraces(query?: ListTracesQueryInput): Promise<ListTracesResponse>;
@@ -203,6 +210,9 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     listTokens: (userId) =>
       json(ListApiTokensResponseSchema, "GET", `${apiPaths.tokens()}?userId=${encodeURIComponent(userId)}`),
     createToken: (body) => json(CreateApiTokenResponseSchema, "POST", apiPaths.tokens(), body),
+    verifyDeviceCode: (body) => json(DeviceVerifyResponseSchema, "POST", apiPaths.deviceVerify(), body),
+    approveDeviceCode: (body) => json(DeviceVerifyResponseSchema, "POST", apiPaths.deviceApprove(), body),
+    denyDeviceCode: (body) => json(DeviceVerifyResponseSchema, "POST", apiPaths.deviceDeny(), body),
     deleteToken: (userId, id) =>
       empty("DELETE", `${apiPaths.token(id)}?userId=${encodeURIComponent(userId)}`),
     async upload(input) {

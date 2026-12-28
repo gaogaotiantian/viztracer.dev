@@ -17,6 +17,7 @@ import { SessionProvider, useSession } from "./lib/session";
 import { AboutPage } from "./pages/About";
 import { AdminPage } from "./pages/Admin";
 import { DashboardPage } from "./pages/Dashboard";
+import { DeviceLoginPage } from "./pages/DeviceLogin";
 import { HomePage } from "./pages/Home";
 import { LegalPage } from "./pages/Legal";
 import { NotFoundPage } from "./pages/NotFound";
@@ -27,7 +28,9 @@ import { TraceViewPage } from "./pages/TraceView";
 
 function RequireUser({ children, admin = false }: { children: ReactNode; admin?: boolean }) {
   const { me, loading, error, refresh } = useSession();
-  const traceGate = useLocation().pathname.startsWith("/t/");
+  const { pathname } = useLocation();
+  const traceGate = pathname.startsWith("/t/");
+  const deviceGate = pathname === "/device";
   if (loading) return <div className="p-6 text-sm text-slate-500">Loading…</div>;
   if (!me) {
     // The account request failed, so we don't know whether anyone is signed in.
@@ -53,7 +56,9 @@ function RequireUser({ children, admin = false }: { children: ReactNode; admin?:
             <p className="text-sm leading-relaxed text-slate-600">
               {traceGate
                 ? "Sign in to view this private trace."
-                : "Sign in to keep traces private and manage them from your dashboard."}
+                : deviceGate
+                  ? "Sign in to connect the VizTracer CLI to your account. You'll enter the code from your terminal next."
+                  : "Sign in to keep traces private and manage them from your dashboard."}
             </p>
           </div>
           <SignInButtons callbackURL={window.location.pathname} />
@@ -85,6 +90,14 @@ const routes: RouteObject[] = [
         element: (
           <RequireUser>
             <SettingsPage />
+          </RequireUser>
+        ),
+      },
+      {
+        path: "/device",
+        element: (
+          <RequireUser>
+            <DeviceLoginPage />
           </RequireUser>
         ),
       },

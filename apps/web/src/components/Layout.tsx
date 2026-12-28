@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, NavLink, Outlet, useNavigate } from "react-router";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { REPO_URL } from "../config";
 import { signOut } from "../lib/auth";
 import { useSession } from "../lib/session";
@@ -21,6 +21,7 @@ const navCls = ({ isActive }: { isActive: boolean }) =>
 export function Layout() {
   const { me, refresh } = useSession();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const [signInOpen, setSignInOpen] = useState(false);
   const [immersive, setImmersive] = useState(false);
   const user = me?.user ?? null;
@@ -108,7 +109,8 @@ export function Layout() {
           <p className="mb-6 text-sm leading-relaxed text-slate-600">
             Sign in to keep traces private and manage them from your dashboard.
           </p>
-          <SignInButtons />
+          {/* Signing in from the CLI login page must come back to it, not go to the dashboard. */}
+          <SignInButtons {...(pathname === "/device" ? { callbackURL: "/device" } : {})} />
           <p className="mt-6 text-center text-xs leading-relaxed text-slate-500">
             By continuing you agree to the{" "}
             <Link to="/legal/terms" className={`underline ${textLink}`} onClick={() => setSignInOpen(false)}>

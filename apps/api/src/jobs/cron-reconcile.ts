@@ -11,7 +11,8 @@ import {
 import type { AppEnv, AppServices } from "@vt/contracts/env";
 import { deleteKeys } from "@vt/storage";
 
-export type ReconcileServices = Pick<AppServices, "traces" | "moderation" | "obs" | "now">;
+export type ReconcileServices = Pick<AppServices, "traces" | "moderation" | "obs" | "now"> &
+  Partial<Pick<AppServices, "deviceCodes">>;
 
 export interface ReconcileOptions {
   /** Max 50-row batches per step (default 20 → ≤ 1,000 rows/step/run; the rest is picked up next hour). */
@@ -33,6 +34,8 @@ export interface ReconcileReport {
   hardDeleted: number;
   prunedDailyCounters: number;
   prunedHourlyCounters: number;
+  /** Abandoned CLI login codes (PLAN §14.6). */
+  prunedDeviceCodes: number;
   orphans: { scanned: number; unknown: number; sample: string[]; truncated: boolean };
   quotaDrift: { count: number; sample: { userId: string; cachedBytes: number; actualBytes: number }[] };
   /** Steps that threw or hit their per-run cap. */
@@ -62,6 +65,7 @@ export async function runReconcile(
     hardDeleted: 0,
     prunedDailyCounters: 0,
     prunedHourlyCounters: 0,
+    prunedDeviceCodes: 0,
     orphans: { scanned: 0, unknown: 0, sample: [], truncated: false },
     quotaDrift: { count: 0, sample: [] },
     errors: [],
@@ -159,6 +163,9 @@ export async function runReconcile(
     const pruned = await traces.pruneCounters(startedAt);
     report.prunedDailyCounters = pruned.daily;
     report.prunedHourlyCounters = pruned.hourly;
+  });
+  await step("prune_device_codes", async () => {
+    report.prunedDeviceCodes = (await services.deviceCodes?.deleteExpired(startedAt)) ?? 0;
   });
 
   // 5b. Report-only R2 orphan check. Objects younger than the pending TTL are skipped (their row may be mid-flight).

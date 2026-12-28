@@ -1,4 +1,4 @@
-import { ApiError, HEADERS, toErrorBody } from "@vt/contracts";
+import { ApiError, describeErrorForLog, HEADERS, toErrorBody } from "@vt/contracts";
 import type { AppEnv, AppVariables } from "@vt/contracts/env";
 import type { Context, ErrorHandler, MiddlewareHandler, NotFoundHandler } from "hono";
 
@@ -33,7 +33,7 @@ export const errorHandler: ErrorHandler<Env> = (err, c) => {
     requestId: rid,
     // The decoded path the router matched: `/sh%61re/<token>` in the raw URL would slip past log redaction.
     path: c.req.path.replace(/^\/s\/[^/]+/, "/s/[redacted]"),
-    error: err instanceof Error ? `${err.name}: ${err.message}` : String(err),
+    error: describeErrorForLog(err),
   });
   obs?.track({ type: "error_5xx", detail: err instanceof Error ? err.name : "unknown" });
   return c.json(toErrorBody("INTERNAL_ERROR", "Internal error", rid), 500);

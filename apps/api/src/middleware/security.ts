@@ -1,4 +1,4 @@
-import { ApiError } from "@vt/contracts";
+import { ApiError, apiPaths } from "@vt/contracts";
 import type { AppEnv, AppVariables } from "@vt/contracts/env";
 import type { MiddlewareHandler } from "hono";
 
@@ -47,6 +47,7 @@ export function securityHeaders(): MiddlewareHandler<Env> {
 }
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const ANONYMOUS_CLI_ROUTES: ReadonlySet<string> = new Set([apiPaths.deviceCode(), apiPaths.deviceToken()]);
 
 /**
  * Strict CSRF guard for every mutating `/api/v1/*` request (PLAN §14.1):
@@ -62,11 +63,18 @@ export function csrfGuard(): MiddlewareHandler<Env> {
     const method = c.req.method.toUpperCase();
     if (!MUTATING.has(method)) return next();
     const origin = c.req.header("Origin");
+    const path = new URL(c.req.url).pathname;
     const tokenWithoutOrigin = origin === undefined && c.var.auth.token !== null;
-    if (origin !== c.env.APP_ORIGIN && !tokenWithoutOrigin) {
+    // CLI browser login (PLAN §14.6): a CLI has no Origin and no credentials yet. Only these two exact routes, and
+    // only when the request carries no cookie at all, so a browser can never be made to send one cross-site.
+    const anonymousCli =
+      origin === undefined &&
+      method === "POST" &&
+      ANONYMOUS_CLI_ROUTES.has(path) &&
+      c.req.header("Cookie") === undefined;
+    if (origin !== c.env.APP_ORIGIN && !tokenWithoutOrigin && !anonymousCli) {
       throw new ApiError("INVALID_ORIGIN", "Cross-origin request rejected");
     }
-    const path = new URL(c.req.url).pathname;
     const contentType = (c.req.header("Content-Type") ?? "").toLowerCase();
     if (method === "PUT" && path === "/api/v1/uploads") {
       if (contentType.split(";")[0]?.trim() !== "application/gzip") {

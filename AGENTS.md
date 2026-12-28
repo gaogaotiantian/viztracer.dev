@@ -8,9 +8,9 @@ anything. This file holds the operational rules every coding agent must follow.
 ## Scope
 
 v1.0 prototype = PLAN.md Phase 1 + Phase 2 (`S0` → `S1` → Wave 1 `M1, M2, M3, M5` → `S1.5` →
-Wave 2 `M4, M7` → `S2`), plus Personal Access Tokens for the VizTracer CLI (PLAN §14.5; the public
-HTTP reference is `docs/cli-api.md`). Nothing from Appendix A (Paddle billing, multipart > 32 MiB,
-OAuth device flow, ACLs, E2EE) may appear in v1.0 — no dormant fields, tables, error codes or tiers.
+Wave 2 `M4, M7` → `S2`), plus Personal Access Tokens for the VizTracer CLI (PLAN §14.5) and CLI
+browser login via the OAuth device flow (PLAN §14.6); the public HTTP reference for both is
+`docs/cli-api.md`. Nothing from Appendix A (Paddle billing, multipart > 32 MiB, ACLs, E2EE) may appear in v1.0 — no dormant fields, tables, error codes or tiers.
 
 ## Single-owner file map (PLAN.md §11)
 
@@ -22,7 +22,7 @@ supervisor instead of editing.
 | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | S0    | Root configs, `AGENTS.md`, `docs/**`, every `*/package.json`, `scripts/sync-perfetto.sh`, `scripts/check-hygiene.sh`, `apps/viewer/perfetto-version.json` |
 | S1    | `packages/contracts/**`, `packages/db/**`, `packages/test-fixtures/**`                                                                                    |
-| M1    | `packages/auth/**`, `apps/api/src/routes/{auth,tokens}.ts`, `apps/api/src/middleware/auth.ts`                                                             |
+| M1    | `packages/auth/**`, `apps/api/src/routes/{auth,tokens,device}.ts`, `apps/api/src/middleware/auth.ts`                                                      |
 | M2    | `packages/storage/**`, `apps/api/src/routes/uploads.ts`, `apps/api/src/jobs/cron-reconcile.ts`, `scripts/setup-r2-lifecycle.ts`                           |
 | M3    | `packages/scrubber/**`                                                                                                                                    |
 | M5    | `packages/observability/**`, `apps/api/src/routes/{traces,share,og,admin}.ts`, `apps/api/src/middleware/rateLimit.ts`                                     |

@@ -18,6 +18,7 @@ describe("migrated schema matches PLAN §13.1", () => {
         "api_tokens",
         "blocked_hashes",
         "daily_upload_counters",
+        "device_codes",
         "hourly_report_counters",
         "moderation_audit_log",
         "sessions",

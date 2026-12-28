@@ -7,6 +7,7 @@ import type {
   ApiTokenRepo,
   AuthTokenInfo,
   Clock,
+  DeviceCodeRepo,
   GuardrailService,
   ModerationRepo,
   ObservabilitySink,
@@ -72,6 +73,7 @@ export interface AppServices {
   users: UserRepo;
   moderation: ModerationRepo;
   apiTokens: ApiTokenRepo;
+  deviceCodes: DeviceCodeRepo;
   tickets: TicketService;
   obs: ObservabilitySink;
   turnstile: TurnstileVerifier;
