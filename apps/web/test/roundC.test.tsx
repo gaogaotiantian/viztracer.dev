@@ -75,8 +75,48 @@ it("keeps the unavailable shared trace state and home link", async () => {
     "Not found — it may have expired, been deleted, or the link was revoked.",
   );
   const homeLinks = Array.from(view.container.querySelectorAll('a[href="/"]'));
+  expect(view.container.textContent).not.toContain("Try again");
   expect(homeLinks.map((link) => link.textContent?.trim())).toEqual(["viztracer.dev", "Back home"]);
 });
+
+it.each(["/s/token", "/t/trace"])(
+  "offers a retry when %s fails to load, then names the tab",
+  async (path) => {
+    const trace = traceItem({ title: "slow import" });
+    const urls = {
+      viewUrl: "https://viewer.example/t",
+      downloadUrl: "https://viewer.example/dl",
+      expiresAt: 1,
+    };
+    const offline = new TypeError("Failed to fetch");
+    vi.spyOn(api, "getShare")
+      .mockRejectedValueOnce(offline)
+      .mockResolvedValue({ trace, ...urls });
+    vi.spyOn(api, "getTrace").mockRejectedValueOnce(offline).mockResolvedValue({ trace, viewCount: null });
+    vi.spyOn(api, "mintTicket").mockResolvedValue(urls);
+    view = await renderDataRouter([
+      { path: "/", element: <Navigate to={path} replace /> },
+      { path: "/s/:token", element: <ShareViewPage /> },
+      {
+        path: "/t/:id",
+        element: (
+          <SessionProvider initial={userMe}>
+            <TraceViewPage />
+          </SessionProvider>
+        ),
+      },
+    ]);
+    expect(view.container.querySelector("h1")?.textContent).toBe("Couldn't load this trace");
+    expect(view.container.textContent).toContain("Check your connection and try again.");
+    expect(document.title).toBe("Couldn't load this trace - viztracer.dev");
+    await click(
+      Array.from(view.container.querySelectorAll("button")).find((b) => b.textContent === "Try again") ??
+        null,
+    );
+    expect(view.byTestId("trace-title")?.textContent).toBe("slow import");
+    expect(document.title).toBe("slow import - viztracer.dev");
+  },
+);
 
 it("resets account deletion confirmation and error after closing", async () => {
   vi.spyOn(api, "deleteMe").mockRejectedValue(new Error("failed"));

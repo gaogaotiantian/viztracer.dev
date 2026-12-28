@@ -38,8 +38,9 @@ it("shows privacy switches in a dismissible popover and returns focus to its tri
   view = await render(<PrivacyHarness />);
   const trigger = view.byTestId("privacy-change");
   expect(trigger?.getAttribute("aria-expanded")).toBe("false");
-  expect(view.container.textContent).not.toContain("never scrubbed");
+  expect(view.container.textContent).not.toContain("are not scrubbed");
   await click(trigger);
+  expect(view.container.textContent).toContain("exception messages and custom events are not scrubbed");
   const panel = view.container.querySelector('[role="dialog"]');
   expect(panel?.id).toBe(trigger?.getAttribute("aria-controls"));
   expect(document.activeElement).toBe(panel);

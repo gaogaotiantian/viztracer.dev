@@ -33,14 +33,15 @@ const PAGES: Record<string, { title: string; body: () => ReactNode }> = {
     body: () => (
       <>
         <p>
-          <strong>Local inspection never uploads.</strong> “Inspect locally” processes your file entirely in
-          your browser; no bytes or telemetry about it are sent to us.
+          <strong>Local inspection never uploads.</strong> “View locally” processes your file entirely in your
+          browser; no bytes or telemetry about it are sent to us.
         </p>
         <p>
           <strong>Uploads.</strong> When you upload, we store the gzip-compressed trace in Cloudflare R2 and
           its metadata (title, description, tags, size, checksum, summary statistics) in Cloudflare D1.
-          Scrubbing runs in your browser before upload and only rewrites structured VizTracer fields;
-          free-form strings (prints, logs, arguments) are uploaded as-is.
+          Scrubbing runs in your browser before upload and only rewrites structured VizTracer fields; other
+          text (print and log output, function arguments, return values, variables, exception messages and
+          custom events) is uploaded as-is.
         </p>
         <p>
           <strong>Accounts.</strong> We offer sign-in through GitHub or Google OAuth. We keep your name, email
@@ -52,8 +53,7 @@ const PAGES: Record<string, { title: string; body: () => ReactNode }> = {
           including share links (<code>/s/…</code>) and short-lived viewer tickets (<code>/t/…</code>) — and
           are retained for about 7 days. Our own application logs redact tokens. Cloudflare D1 keeps
           point-in-time backups (“Time Travel”) for 30 days, so deleted metadata can persist in backups for up
-          to 30 days. We use cookieless Cloudflare Web Analytics for aggregate page statistics and salted,
-          daily-rotating IP-prefix hashes for abuse limits.
+          to 30 days. We use salted, daily-rotating IP-prefix hashes for abuse limits.
         </p>
         <p>
           <strong>Deletion.</strong> Deleting a trace removes the stored file immediately (with automatic

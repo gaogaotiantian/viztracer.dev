@@ -1,9 +1,18 @@
 import type { ReactNode } from "react";
-import { createBrowserRouter, Navigate, Outlet, RouterProvider, useLocation } from "react-router";
+import {
+  createBrowserRouter,
+  Navigate,
+  Outlet,
+  type RouteObject,
+  RouterProvider,
+  ScrollRestoration,
+  useLocation,
+} from "react-router";
 import { Layout } from "./components/Layout";
 import { SignInButtons } from "./components/SignInButtons";
 import { SiteBrand } from "./components/SiteBrand";
-import { CARD, PageTitle } from "./components/ui";
+import { Button, CARD, PageTitle } from "./components/ui";
+import { errorMessage } from "./lib/api";
 import { SessionProvider, useSession } from "./lib/session";
 import { AboutPage } from "./pages/About";
 import { AdminPage } from "./pages/Admin";
@@ -17,10 +26,24 @@ import { ShareViewPage } from "./pages/ShareView";
 import { TraceViewPage } from "./pages/TraceView";
 
 function RequireUser({ children, admin = false }: { children: ReactNode; admin?: boolean }) {
-  const { me, loading } = useSession();
+  const { me, loading, error, refresh } = useSession();
   const traceGate = useLocation().pathname.startsWith("/t/");
   if (loading) return <div className="p-6 text-sm text-slate-500">Loading…</div>;
-  if (!me?.user) {
+  if (!me) {
+    // The account request failed, so we don't know whether anyone is signed in.
+    return (
+      <div className="flex flex-1 items-center justify-center px-4 py-16">
+        <section className={`w-full max-w-md space-y-6 p-6 sm:p-8 ${CARD}`}>
+          <div className="space-y-2">
+            <PageTitle className="">Couldn't load your account</PageTitle>
+            <p className="text-sm leading-relaxed text-slate-600">{errorMessage(error)}</p>
+          </div>
+          <Button onClick={() => void refresh()}>Try again</Button>
+        </section>
+      </div>
+    );
+  }
+  if (!me.user) {
     return (
       <div className="flex flex-1 items-center justify-center px-4 py-16">
         <section className={`w-full max-w-md space-y-6 p-6 sm:p-8 ${CARD}`}>
@@ -42,7 +65,7 @@ function RequireUser({ children, admin = false }: { children: ReactNode; admin?:
   return <>{children}</>;
 }
 
-const router = createBrowserRouter([
+const routes: RouteObject[] = [
   {
     element: <Layout />,
     children: [
@@ -95,7 +118,18 @@ const router = createBrowserRouter([
       { path: "/s/:token", element: <ShareViewPage /> },
     ],
   },
-]);
+];
+
+function Root() {
+  return (
+    <>
+      <ScrollRestoration />
+      <Outlet />
+    </>
+  );
+}
+
+const router = createBrowserRouter([{ element: <Root />, children: routes }]);
 
 export function App() {
   return (

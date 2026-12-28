@@ -45,9 +45,9 @@ export function AboutPage() {
         </h2>
         <p className="leading-relaxed text-slate-600">
           Anonymous uploads require VizTracer ≥ 2.0.0. Your browser strips embedded source code and anonymizes
-          detected local paths before upload. Sign in for free to change these settings. Print output, logs
-          and function arguments are never scrubbed. Older traces can be viewed locally or uploaded unmodified
-          to a private account.
+          detected local paths before upload. Sign in for free to change these settings. Print and log output,
+          function arguments, return values, variables, exception messages and custom events are not scrubbed.
+          Older traces can be viewed locally or uploaded unmodified to a private account.
         </p>
       </section>
 

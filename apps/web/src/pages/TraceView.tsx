@@ -11,6 +11,7 @@ import { WasmWarningBanner } from "../components/WasmWarningBanner";
 import { api, errorMessage } from "../lib/api";
 import { formatBytes, formatCountdown } from "../lib/format";
 import { useSession } from "../lib/session";
+import { usePageTitle } from "../lib/usePageTitle";
 
 export function TraceViewPage() {
   const { id = "" } = useParams();
@@ -18,10 +19,11 @@ export function TraceViewPage() {
   const { refresh } = useSession();
   const [trace, setTrace] = useState<TraceItem | null>(null);
   const [ticket, setTicket] = useState<TicketResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const [downloadError, setDownloadError] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  usePageTitle(trace?.title);
 
   const load = useCallback(async () => {
     setError(null);
@@ -30,7 +32,7 @@ export function TraceViewPage() {
       setTrace(t.trace);
       setTicket(tk);
     } catch (e) {
-      setError(errorMessage(e));
+      setError(e);
     }
   }, [id]);
   useEffect(() => {
@@ -48,7 +50,14 @@ export function TraceViewPage() {
   }
 
   if (error && !trace)
-    return <TraceUnavailable error={error} backTo="/dashboard" backLabel="Back to dashboard" />;
+    return (
+      <TraceUnavailable
+        error={error}
+        onRetry={() => void load()}
+        backTo="/dashboard"
+        backLabel="Back to dashboard"
+      />
+    );
   if (!trace || !ticket) return <div className="p-6 text-sm text-slate-500">Loading…</div>;
 
   return (
@@ -79,7 +88,7 @@ export function TraceViewPage() {
           onClick={() => setConfirmDelete(true)}
         />
       </ViewerToolbar>
-      <ErrorText>{error}</ErrorText>
+      <ErrorText>{error ? errorMessage(error) : null}</ErrorText>
       {downloadError && (
         <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm text-red-700" role="alert">
           Couldn't download this trace.{" "}
@@ -109,7 +118,7 @@ export function TraceViewPage() {
                   navigate("/dashboard");
                 } catch (e) {
                   setConfirmDelete(false);
-                  setError(errorMessage(e));
+                  setError(e);
                 }
               }}
             >

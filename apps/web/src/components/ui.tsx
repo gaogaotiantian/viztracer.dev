@@ -11,6 +11,7 @@ import {
   useState,
 } from "react";
 import { Link } from "react-router";
+import { usePageTitle } from "../lib/usePageTitle";
 import { XIcon } from "./icons";
 
 export const FOCUS_RING =
@@ -379,7 +380,9 @@ export function Badge({
   );
 }
 
-export function PageTitle({ children, className = "mb-4" }: { children: ReactNode; className?: string }) {
+/** The page heading, which also names the browser tab. */
+export function PageTitle({ children, className = "mb-4" }: { children: string; className?: string }) {
+  usePageTitle(children);
   return <h1 className={`text-2xl font-semibold tracking-tight ${className}`}>{children}</h1>;
 }
 
