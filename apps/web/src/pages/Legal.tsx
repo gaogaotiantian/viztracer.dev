@@ -39,8 +39,9 @@ const PAGES: Record<string, { title: string; body: () => ReactNode }> = {
         <p>
           <strong>Uploads.</strong> When you upload, we store the gzip-compressed trace in Cloudflare R2 and
           its metadata (title, description, tags, size, checksum, summary statistics) in Cloudflare D1.
-          Scrubbing runs in your browser before upload and only rewrites structured VizTracer fields;
-          free-form strings (prints, logs, arguments) are uploaded as-is.
+          Scrubbing runs in your browser before upload and only rewrites structured VizTracer fields; other
+          text (print and log output, function arguments, return values, variables, exception messages and
+          custom events) is uploaded as-is.
         </p>
         <p>
           <strong>Accounts.</strong> We offer sign-in through GitHub or Google OAuth. We keep your name, email
