@@ -1,17 +1,204 @@
-import type { ListTracesResponse } from "@vt/contracts";
+import { ApiClientError, type ListTracesResponse, type MeResponse, type TraceItem } from "@vt/contracts";
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { api } from "../src/lib/api";
 import { SessionProvider } from "../src/lib/session";
 import { DashboardPage } from "../src/pages/Dashboard";
 import { traceItem, userMe } from "./fixtures";
-import { click, type Rendered, render } from "./render";
+import { click, flush, type Rendered, render } from "./render";
 
 let view: Rendered | null = null;
 afterEach(() => {
   view?.unmount();
   view = null;
   vi.restoreAllMocks();
+});
+
+async function wait(ms: number) {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  });
+}
+
+async function openDashboard(items: TraceItem[], me = userMe) {
+  const list = vi.spyOn(api, "listTraces").mockResolvedValue({ items, nextCursor: null });
+  const rendered = await render(
+    <SessionProvider initial={me}>
+      <DashboardPage />
+    </SessionProvider>,
+  );
+  view = rendered;
+  await wait(300);
+  return { view: rendered, list };
+}
+
+function button(text: string): HTMLButtonElement | null {
+  const all = Array.from(view?.container.querySelectorAll("button") ?? []);
+  return all.findLast((b) => b.textContent === text || b.getAttribute("aria-label") === text) ?? null;
+}
+
+async function type(field: Element | null | undefined, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, value);
+    field?.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+const LATER = Date.now() + 60_000;
+const notFound = () => new ApiClientError({ status: 404, code: "NOT_FOUND", message: "Trace not found" });
+
+function rowVisibility(): string | undefined {
+  return view?.container.querySelector<HTMLSelectElement>("tbody select")?.value;
+}
+
+async function selectVisibility(view: Rendered, value: TraceItem["visibility"]) {
+  await act(async () => {
+    const select = view.container.querySelector<HTMLSelectElement>("tbody select");
+    if (select) select.value = value;
+    select?.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+async function comeBack() {
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+}
+
+it("shows a trace shared in another tab as shared when the user comes back", async () => {
+  const { list } = await openDashboard([traceItem()]);
+  expect(rowVisibility()).toBe("private");
+  list.mockResolvedValue({
+    items: [traceItem({ visibility: "unlisted_link", updatedAt: LATER })],
+    nextCursor: null,
+  });
+  await comeBack();
+  expect(rowVisibility()).toBe("unlisted_link");
+});
+
+it.each(["before", "after"])("keeps a change started %s a refresh that it overtakes", async (order) => {
+  const { view, list } = await openDashboard([traceItem({ hasSourceCode: false })]);
+  const pending: Array<(value: ListTracesResponse) => void> = [];
+  list.mockImplementation(() => new Promise((resolve) => pending.push(resolve)));
+  const live = traceItem({ visibility: "unlisted_link" });
+  let finish: () => void = () => {};
+  vi.spyOn(api, "patchTrace").mockReturnValue(
+    new Promise((resolve) => {
+      finish = () => resolve({ trace: live });
+    }),
+  );
+  if (order === "after") await comeBack();
+  await selectVisibility(view, "unlisted_link");
+  if (order === "before") await comeBack();
+  await act(async () => finish());
+  expect(pending).toHaveLength(2);
+  await act(async () => pending[1]?.({ items: [live], nextCursor: null }));
+  await act(async () => pending[0]?.({ items: [traceItem()], nextCursor: null }));
+  expect(rowVisibility()).toBe("unlisted_link");
+});
+
+it("does not bring back a trace deleted during a refresh", async () => {
+  const { view, list } = await openDashboard([traceItem()]);
+  vi.spyOn(api, "deleteTrace").mockResolvedValue(undefined);
+  const pending: Array<(value: ListTracesResponse) => void> = [];
+  list.mockImplementation(() => new Promise((resolve) => pending.push(resolve)));
+  await comeBack();
+  await click(button("Delete"));
+  await click(button("Delete"));
+  await act(async () => pending[0]?.({ items: [traceItem()], nextCursor: null }));
+  expect(view.container.querySelectorAll("tbody tr")).toHaveLength(0);
+});
+
+it("leaves the list alone while a dialog is open, but corrects the share dialog", async () => {
+  const { view, list } = await openDashboard([traceItem()]);
+  const getTrace = vi.spyOn(api, "getTrace").mockResolvedValue({ trace: traceItem(), viewCount: null });
+  await click(button("Share"));
+  expect(view.byTestId("visibility-private")?.getAttribute("aria-checked")).toBe("true");
+  const live = traceItem({ visibility: "unlisted_link", updatedAt: LATER });
+  let answer: () => void = () => {};
+  getTrace.mockReturnValue(
+    new Promise((resolve) => {
+      answer = () => resolve({ trace: live, viewCount: null });
+    }),
+  );
+  await comeBack();
+  expect(view.byTestId("visibility-private")).toBeNull();
+  await act(async () => answer());
+  expect(list).toHaveBeenCalledTimes(1);
+  expect(view.byTestId("visibility-unlisted")?.getAttribute("aria-checked")).toBe("true");
+  expect(rowVisibility()).toBe("unlisted_link");
+});
+
+it("starts over when another tab signed in to a different account", async () => {
+  const { view, list } = await openDashboard([traceItem({ title: "first account trace" })]);
+  list.mockReturnValue(new Promise(() => {}));
+  vi.spyOn(api, "me").mockResolvedValue({ ...userMe, user: userMe.user && { ...userMe.user, id: "user_2" } });
+  await comeBack();
+  await flush();
+  expect(view.container.innerHTML).not.toContain("first account trace");
+});
+
+it("saves only the edited fields and explains tags that are too long or too many", async () => {
+  await openDashboard([traceItem({ title: "Old title", tags: ["keep"] })]);
+  const patch = vi.spyOn(api, "patchTrace").mockResolvedValue({ trace: traceItem() });
+  const field = (i: number) => view?.byTestId("edit-trace-modal")?.querySelectorAll("input")[i];
+  const save = async () => {
+    await act(async () => {
+      view
+        ?.byTestId("edit-trace-modal")
+        ?.querySelector("form")
+        ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+  };
+  await click(button("Edit"));
+  await type(field(1), `${"a".repeat(23)}😀`);
+  await save();
+  expect(view?.container.textContent).toContain(`Please shorten “${"a".repeat(23)}😀”`);
+  await type(field(1), Array.from({ length: 11 }, (_, i) => `t${i}`).join(","));
+  await save();
+  expect(view?.container.textContent).toContain("at most 10 tags. You entered 11.");
+  expect(patch).not.toHaveBeenCalled();
+
+  await type(field(1), "keep");
+  await type(field(0), "New title");
+  await save();
+  expect(patch.mock.calls.map(([, body]) => body)).toEqual([{ title: "New title" }]);
+});
+
+it("confirms an extension and shows the full new lifetime", async () => {
+  await openDashboard([traceItem()]);
+  vi.spyOn(api, "patchTrace").mockImplementation(async () => ({
+    trace: traceItem({ expiresAt: Date.now() + 30 * 86_400_000 - 500 }),
+  }));
+  await click(button("Extend"));
+  expect(view?.container.querySelector('tbody [role="status"]')?.textContent).toBe("Extended");
+  expect(view?.container.textContent).toContain("in 30d 0h");
+});
+
+it.each(["Extend", "Delete", "Visibility"])(
+  "%s drops a trace that is already gone and updates the quota",
+  async (action) => {
+    const { view } = await openDashboard([traceItem({ title: "gone trace", hasSourceCode: false })]);
+    vi.spyOn(api, "patchTrace").mockRejectedValue(notFound());
+    vi.spyOn(api, "deleteTrace").mockRejectedValue(notFound());
+    const me = vi.spyOn(api, "me").mockResolvedValue(userMe);
+    if (action === "Visibility") await selectVisibility(view, "unlisted_link");
+    else await click(button(action));
+    if (action === "Delete") await click(button("Delete"));
+    await flush();
+    expect(view.container.querySelectorAll("tbody tr")).toHaveLength(0);
+    expect(view.container.querySelector('[role="alert"]')?.textContent).toContain(
+      "“gone trace” is no longer available.",
+    );
+    expect(me).toHaveBeenCalled();
+  },
+);
+
+it("tells a suspended user what still works", async () => {
+  const user = userMe.user && { ...userMe.user, status: "suspended" as const };
+  const suspended: MeResponse = { ...userMe, user };
+  const { view } = await openDashboard([traceItem()], suspended);
+  expect(view.container.textContent).toContain("Your account is suspended.");
 });
 
 it("ignores old search and pagination responses after filters change", async () => {
