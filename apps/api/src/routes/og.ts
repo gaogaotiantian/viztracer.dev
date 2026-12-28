@@ -122,5 +122,13 @@ export function createOgRoutes(): Hono<CoreEnv> {
     return new Response(res.body, { status: res.status, headers });
   });
 
+  // The path always starts with `/s/` plus a non-empty segment, so this relative redirect cannot leave the origin.
+  app.get("/s/:shareToken/", (c) => {
+    const { pathname, search } = new URL(c.req.url);
+    c.header("Cache-Control", "private, no-store");
+    c.header("X-Robots-Tag", "noindex, nofollow");
+    return c.redirect(pathname.slice(0, -1) + search);
+  });
+
   return app;
 }

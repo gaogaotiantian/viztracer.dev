@@ -224,8 +224,6 @@ export function createTraceRepo(db: D1Database, opts: RepoOptions = {}): TraceRe
     throw new ApiError("VALIDATION_ERROR", "Invalid cursor");
   }
 
-  const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
-
   async function listByOwner(
     ownerId: string,
     query: ListTracesQuery,
@@ -236,8 +234,9 @@ export function createTraceRepo(db: D1Database, opts: RepoOptions = {}): TraceRe
     const where = ["owner_id = ?1", "state = 'active'", "expires_at > ?2"];
     if (query.visibility) where.push(`visibility = ${next(query.visibility)}`);
     if (query.q) {
-      const p = next(`%${likeEscape(query.q)}%`);
-      where.push(`(title LIKE ${p} ESCAPE '\\' OR description LIKE ${p} ESCAPE '\\')`);
+      // Not LIKE: D1 rejects patterns over 50 bytes. lower() folds ASCII only, exactly as LIKE does.
+      const p = next(query.q);
+      where.push(`(instr(lower(title), lower(${p})) > 0 OR instr(lower(description), lower(${p})) > 0)`);
     }
     if (query.tag)
       where.push(

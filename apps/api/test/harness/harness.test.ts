@@ -35,9 +35,11 @@ describe("api middleware harness", () => {
   it("maps ApiError to the envelope and hides unexpected errors", async () => {
     const boom = await t.request("/api/v1/boom");
     expect(boom.status).toBe(403);
-    const crash = await t.request("/api/v1/crash");
+    const crash = await t.request("/api/v1/cr%61sh");
     expect(crash.status).toBe(500);
     expect(await crash.text()).not.toContain("secret detail");
     expect(t.sink.events.some((e) => e.type === "error_5xx")).toBe(true);
+    // Logged as matched, so path-based token redaction sees through percent-encoding.
+    expect(t.sink.logs.find((l) => l.msg === "unhandled_error")?.fields?.path).toBe("/api/v1/crash");
   });
 });
