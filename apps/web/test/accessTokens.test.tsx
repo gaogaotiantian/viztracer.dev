@@ -47,6 +47,14 @@ it("creates a token, shows the secret once, and forgets it when the dialog close
     (view.byTestId("token-secret") as HTMLInputElement | null)?.value ?? document.body.innerHTML,
   ).toContain(SECRET);
 
+  // Escape and the close button must not discard the only copy of the secret.
+  const dialog = view.byTestId("token-created");
+  expect(dialog?.querySelector<HTMLButtonElement>('button[aria-label="Close"]')?.disabled).toBe(true);
+  await act(async () => {
+    dialog?.dispatchEvent(new Event("cancel", { cancelable: true }));
+  });
+  expect(document.body.innerHTML).toContain(SECRET);
+
   listTokens.mockResolvedValue({ items: [token] });
   await click(Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "Done") ?? null);
   await flush();
@@ -72,7 +80,7 @@ it("lists but cannot create for a suspended account, and deletes after confirmat
   expect(deleteToken).toHaveBeenCalledWith(token.id);
 });
 
-it("does not report a token as deleted when it is not in the current session's account", async () => {
+it("says nothing was deleted when the token is already gone or belongs to another account", async () => {
   vi.spyOn(api, "listTokens").mockResolvedValue({ items: [token] });
   vi.spyOn(api, "deleteToken").mockRejectedValue(
     new ApiClientError({ status: 404, code: "NOT_FOUND", message: "Access token not found" }),
@@ -86,5 +94,6 @@ it("does not report a token as deleted when it is not in the current session's a
   await click(button("Delete token"));
   await flush();
   expect(onSessionChanged).toHaveBeenCalled();
-  expect(view.container.querySelector('[role="alert"]')?.textContent).toContain("isn't in this account");
+  expect(view.container.querySelector('[role="alert"]')).toBeNull();
+  expect(view.container.textContent).toContain("nothing was deleted");
 });

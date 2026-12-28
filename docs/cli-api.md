@@ -132,11 +132,11 @@ Needs `traces:write`. The body is the gzip-compressed trace, sent in one request
 }
 ```
 
-- `title` is required, 1 to 120 characters. `description` is up to 500. Up to 10 `tags` of 1 to 24
+- `title`, `hasSourceCode` and `isScrubbed` are required. `title` is 1 to 120 characters. `description` is up to 500. Up to 10 `tags` of 1 to 24
   characters each.
-- `hasSourceCode` must be `true` when `metadata.viztracer_file_info.files` (or a legacy top-level
-  `file_info.files`) is not empty. The website uses it to warn before a trace with source code is
-  shared.
+- Set `hasSourceCode` to `true` when `metadata.viztracer_file_info.files` (or a legacy top-level
+  `file_info.files`) is not empty. The server does not check this; the website relies on it to warn
+  before a trace with source code is shared.
 - `isScrubbed` is `true` only if the client removed source code or rewrote paths before uploading.
   The server stores the file as sent and does no scrubbing.
 - `summary` is optional and every field in it is optional: `eventCount`, `durationMs`,

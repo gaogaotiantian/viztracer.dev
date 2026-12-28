@@ -127,7 +127,13 @@ export async function resolveAuthContext(input: ResolveAuthInput): Promise<Resol
   const found = await users.getProfileWithUsage(userId, { utcDay: utcDay(nowMs), isAdmin });
   if (!found) return anonymous;
   return {
-    auth: { user: { ...found.user, isAdmin }, sessionId: session.session.id, ipPrefixHash, isAdmin, token: null },
+    auth: {
+      user: { ...found.user, isAdmin },
+      sessionId: session.session.id,
+      ipPrefixHash,
+      isAdmin,
+      token: null,
+    },
     renewedCookie: headers.getSetCookie().find(isSessionCookie) ?? null,
   };
 }

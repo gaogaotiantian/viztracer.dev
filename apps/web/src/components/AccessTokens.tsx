@@ -44,13 +44,14 @@ export function AccessTokens({
 }) {
   const [tokens, setTokens] = useState<ApiTokenView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<ApiTokenView | null>(null);
 
-  const load = useCallback(async (keepError = false) => {
+  const load = useCallback(async () => {
     try {
       setTokens((await api.listTokens()).items);
-      if (!keepError) setError(null);
+      setError(null);
     } catch (err) {
       setError(errorMessage(err));
     }
@@ -69,6 +70,7 @@ export function AccessTokens({
         a password.
       </p>
       <ErrorText>{error}</ErrorText>
+      {notice && <Notice>{notice}</Notice>}
       {tokens && tokens.length > 0 && (
         <ul className="divide-y divide-slate-200 text-sm" data-testid="token-list">
           {tokens.map((t) => {
@@ -88,7 +90,14 @@ export function AccessTokens({
                     {!expired && ` · Expires ${formatCountdown(t.expiresAt, now)}`}
                   </div>
                 </div>
-                <Button variant="danger-outline" size="sm" onClick={() => setDeleting(t)}>
+                <Button
+                  variant="danger-outline"
+                  size="sm"
+                  onClick={() => {
+                    setNotice(null);
+                    setDeleting(t);
+                  }}
+                >
                   Delete
                 </Button>
               </li>
@@ -102,7 +111,10 @@ export function AccessTokens({
           <Button
             variant="secondary"
             disabled={tokens === null || atLimit}
-            onClick={() => setCreating(true)}
+            onClick={() => {
+              setNotice(null);
+              setCreating(true);
+            }}
             data-testid="new-token"
           >
             New token
@@ -132,13 +144,12 @@ export function AccessTokens({
             void load();
           }}
           onMissing={() => {
-            // Not this session's token: it may still be active for another account, so never report it as deleted.
+            // 404: already deleted elsewhere, or this tab's session now belongs to another account. Either way nothing
+            // was deleted here, so say only that and show the current session's account and tokens.
             setDeleting(null);
-            setError(
-              "That token isn't in this account. The page has been refreshed; check which account you're signed in to.",
-            );
+            setNotice("That token was not found, so nothing was deleted. It may already have been deleted.");
             onSessionChanged?.();
-            void load(true);
+            void load();
           }}
         />
       )}
@@ -157,7 +168,8 @@ function CreateTokenModal({ onClose, onCreated }: { onClose(): void; onCreated()
 
   if (secret !== null) {
     return (
-      <Modal title="Copy your access token" onClose={onClose} testId="token-created">
+      // The secret cannot be shown again, so Escape and the close button are off: only "Done" dismisses it.
+      <Modal title="Copy your access token" onClose={onClose} closeDisabled testId="token-created">
         <div className="space-y-3 text-sm">
           <Notice tone="warn">Copy this token now. It won't be shown again.</Notice>
           <CopyField label="Access token" value={secret} testId="token-secret" primary />

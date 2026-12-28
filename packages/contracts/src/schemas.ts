@@ -91,8 +91,17 @@ export const ApiTokenViewSchema = z.object({
 });
 export type ApiTokenView = z.infer<typeof ApiTokenViewSchema>;
 
+/** Control characters (incl. tab, newline, ESC), Unicode line separators and bidirectional-override characters. */
+const UNSAFE_NAME_CHARS = /[\p{Cc}\u061C\u200E\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069]/u;
+
 export const CreateApiTokenRequestSchema = z.object({
-  name: z.string().trim().min(1).max(64),
+  // Shown in Settings and printed by CLIs, so it must not carry terminal escapes or reorder surrounding text.
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .refine((s) => !UNSAFE_NAME_CHARS.test(s), "Name contains control or text-direction characters"),
   scopes: z
     .array(ApiTokenScopeSchema)
     .min(1)
