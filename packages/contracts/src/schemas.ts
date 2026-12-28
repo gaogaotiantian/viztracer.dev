@@ -125,6 +125,7 @@ export const PublicTraceMetaSchema = z.object({
   summary: TraceSummaryMetaSchema,
   expiresAt: z.number().int(),
   createdAt: z.number().int(),
+  hasDeleteToken: z.boolean(), // anonymous upload: whoever holds its delete token can remove it
 });
 export type PublicTraceMeta = z.infer<typeof PublicTraceMetaSchema>;
 

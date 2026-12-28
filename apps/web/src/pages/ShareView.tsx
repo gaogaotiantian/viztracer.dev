@@ -78,13 +78,15 @@ export function ShareViewPage() {
         <Button size="sm" onClick={() => void download()}>
           Download
         </Button>
-        <ActionButton
-          label="Delete"
-          variant="danger-outline"
-          icon={<TrashIcon className="h-4 w-4" />}
-          collapse="md"
-          onClick={() => setDeleting(true)}
-        />
+        {t.hasDeleteToken && (
+          <ActionButton
+            label="Delete"
+            variant="danger-outline"
+            icon={<TrashIcon className="h-4 w-4" />}
+            collapse="md"
+            onClick={() => setDeleting(true)}
+          />
+        )}
         <ActionButton
           label="Report abuse"
           icon={<FlagIcon className="h-4 w-4" />}

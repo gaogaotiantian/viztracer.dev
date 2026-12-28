@@ -250,3 +250,33 @@ it("shows the user status and only the action that applies in Top storage users"
   expect(rowText(2)).toContain("suspended");
   expect(rowButtons(2)).toEqual(["Unsuspend"]);
 });
+
+it.each([true, false])(
+  "offers Delete on a share page only with a delete token (%s)",
+  async (hasDeleteToken) => {
+    const { id, title, description, compressedBytes, hasSourceCode, summary, expiresAt, createdAt } =
+      traceItem();
+    vi.spyOn(api, "getShare").mockResolvedValue({
+      trace: {
+        id,
+        title,
+        description,
+        compressedBytes,
+        hasSourceCode,
+        summary,
+        expiresAt,
+        createdAt,
+        hasDeleteToken,
+      },
+      viewUrl: "https://viewer.example/t",
+      downloadUrl: "https://viewer.example/dl",
+      expiresAt: 1,
+    });
+    view = await renderDataRouter([
+      { path: "/", element: <Navigate to="/s/token" replace /> },
+      { path: "/s/:token", element: <ShareViewPage /> },
+    ]);
+    expect(view.byTestId("report-button")).not.toBeNull();
+    expect(view.container.querySelector('button[aria-label="Delete"]') !== null).toBe(hasDeleteToken);
+  },
+);

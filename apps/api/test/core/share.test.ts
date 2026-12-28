@@ -1,5 +1,5 @@
 import type { PublicShareResponse } from "@vt/contracts";
-import { alwaysFalseTurnstile, SEED_CREATED_AT, seedTrace } from "@vt/test-fixtures";
+import { alwaysFalseTurnstile, SEED_CREATED_AT, seedTrace, seedUser } from "@vt/test-fixtures";
 import { describe, expect, it } from "vitest";
 import { VIEWER_ORIGIN } from "../harness";
 import { db, jsonInit, makeCoreApp, traceId } from "./support";
@@ -35,6 +35,25 @@ describe("GET /api/v1/share/:token", () => {
     expect(body).not.toHaveProperty("trace.shareToken");
     expect(body.viewUrl.startsWith(`${VIEWER_ORIGIN}/perfetto/`)).toBe(true);
     expect(body.expiresAt).toBe(t.clock() + 300_000);
+  });
+
+  it("says whether a delete token can remove the trace", async () => {
+    const ownerId = await seedUser(db(), { id: "share_owner" });
+    const cases = [
+      { token: "ShareTokenAnonymous0001", input: { anonDeleteHash: "a".repeat(64) }, expected: true },
+      { token: "ShareTokenOwned00000001", input: { ownerId }, expected: false },
+    ];
+    let n = 10;
+    for (const { token, input, expected } of cases) {
+      await seedTrace(db(), {
+        id: traceId(P, n++),
+        visibility: "unlisted_link",
+        shareToken: token,
+        ...input,
+      });
+      const body = (await (await t.request(`/api/v1/share/${token}`)).json()) as PublicShareResponse;
+      expect(body.trace.hasDeleteToken).toBe(expected);
+    }
   });
 
   it("returns 404 for private, revoked, expired, quarantined, deleted and unknown tokens", async () => {
