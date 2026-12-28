@@ -1,11 +1,11 @@
 // Deterministic VizTracer 2.0-format trace for the browser suite: one process, one thread, a long top-level Python
-// slice (`main`) containing a nested one (`helper`), with source under a sensitive absolute prefix so the path
-// anonymization flow has something to rewrite. A single thread keeps Perfetto's layout simple enough to click.
+// slice (`main`) containing a nested one (`helper`), with source in a project and in a virtualenv under a sensitive
+// home folder so the path anonymization flow has something to rewrite. A single thread keeps Perfetto's layout simple enough to click.
 
 export const E2E_PATH_PREFIX = "/home/alice/proj/";
 const MAIN_PATH = `${E2E_PATH_PREFIX}app/main.py`;
-const HELPER_PATH = `${E2E_PATH_PREFIX}app/helper.py`;
-const MAIN_SOURCE = "from app.helper import helper\n\n\ndef main():\n    return helper(20) + 1\n";
+const HELPER_PATH = "/home/alice/venv/lib/python3.12/site-packages/helper.py";
+const MAIN_SOURCE = "from helper import helper\n\n\ndef main():\n    return helper(20) + 1\n";
 const HELPER_SOURCE = "def helper(x):\n    return x * 2  # e2e source panel marker\n";
 
 /** Text that appears in Perfetto's Python source panel when either slice is selected. */

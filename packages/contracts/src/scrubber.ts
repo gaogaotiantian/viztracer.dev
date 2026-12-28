@@ -5,11 +5,16 @@ import type { TraceSummaryMeta } from "./schemas";
 
 export type PrepareOptions =
   | { scrub: false }
-  | { scrub: true; stripSourceCode: boolean; anonymizePathPrefix?: { from: string; to: string } };
+  | {
+      scrub: true;
+      stripSourceCode: boolean;
+      /** Replace project, library, standard library and home folders in recorded file paths with short names. */
+      anonymizePaths: boolean;
+    };
 
 export type ScrubberRequest =
   | { id: string; type: "INSPECT"; file: File; limit?: number }
-  | { id: string; type: "PREPARE_UPLOAD"; file: File; options: PrepareOptions }
+  | { id: string; type: "PREPARE_UPLOAD"; file: File; options: PrepareOptions; limit?: number }
   | { id: string; type: "CANCEL"; idToCancel: string };
 
 export type ScrubberResponse =
