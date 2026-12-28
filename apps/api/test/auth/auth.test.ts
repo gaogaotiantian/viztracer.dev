@@ -218,6 +218,10 @@ describe("DELETE /api/v1/me", () => {
 
     const res = await t.request("/api/v1/me", { method: "DELETE", headers: { Cookie: cookie } });
     expect(res.status).toBe(204);
+    // Only the clearing cookie: this session was due for renewal, which must not be sent as well.
+    expect(res.headers.getSetCookie().filter((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`))).toEqual([
+      expect.stringMatching(/Max-Age=0/i),
+    ]);
     const setCookie = res.headers.get("Set-Cookie") ?? "";
     expect(setCookie).toContain(`${SESSION_COOKIE_NAME}=;`);
     expect(setCookie).toContain("Max-Age=0");
