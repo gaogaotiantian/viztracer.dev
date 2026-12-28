@@ -58,8 +58,18 @@ describe("owner operations", () => {
     const shared = await repos.traces.updateOwned(uid, trace.id, { visibility: "unlisted_link" }, NOW);
     const open = async () => (await repos.traces.findPublicByShareToken(shared?.shareToken ?? "", NOW))?.id;
     expect(await open()).toBe(trace.id);
+    const others = [await seedUser(db), null].map((ownerId, i) => ({
+      ownerId,
+      shareToken: `UnaffectedToken00000${i}`,
+    }));
+    for (const o of others) {
+      await seedTrace(db, { ...o, visibility: "unlisted_link", expiresAt: NOW + 1000 });
+    }
     await repos.users.setStatus(uid, "suspended", NOW);
     expect(await open()).toBeUndefined();
+    for (const o of others) {
+      expect(await repos.traces.findPublicByShareToken(o.shareToken, NOW)).toMatchObject(o);
+    }
     await repos.users.setStatus(uid, "active", NOW);
     expect(await open()).toBe(trace.id);
   });
