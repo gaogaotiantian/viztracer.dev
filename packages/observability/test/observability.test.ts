@@ -14,7 +14,11 @@ describe("logger redaction", () => {
         nested: { shareToken: "AAAAAAAAAAAAAAAAAAAAAA", deleteToken: "d", ok: 1 },
         path: "/s/AAAAAAAAAAAAAAAAAAAAAA?x=1",
         msg: "GET /dl/v1.k1.eyJ4Ijox.mac123 and /t/v1.k1.p.m/trace.json.gz and /t/tr_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-        list: ["/s/tok123"],
+        list: [
+          "/s/tok123",
+          "/api/v1/share/tr_AAAAAAAAAAAAAAAAAAA/report",
+          "/api/v1/traces/tr_1/share/rotate",
+        ],
       }),
     );
     expect(out).not.toContain("AAAAAAAAAAAAAAAAAAAAAA");
@@ -22,6 +26,8 @@ describe("logger redaction", () => {
     expect(out).not.toContain("eyJ4Ijox");
     expect(out).not.toContain("tok123");
     expect(out).toContain("/s/[redacted]");
+    expect(out).toContain("/api/v1/share/[redacted]/report");
+    expect(out).toContain("/api/v1/traces/tr_1/share/rotate");
     expect(out).toContain("/t/[redacted]/trace.json.gz");
     expect(out).not.toContain("v1.k1.p.m");
     expect(out).toContain('"ok":1');

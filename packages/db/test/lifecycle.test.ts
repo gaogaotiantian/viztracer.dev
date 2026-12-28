@@ -98,6 +98,7 @@ describe("owner operations", () => {
 
   it("lists with search, tag, visibility filters and keyset pagination", async () => {
     const uid = await seedUser(db);
+    const other = await seedUser(db);
     for (let i = 0; i < 5; i++) {
       await seedTrace(db, {
         ownerId: uid,
@@ -123,6 +124,14 @@ describe("owner operations", () => {
     expect((await repos.traces.listByOwner(uid, q({ q: "100%" }), NOW)).items.map((i) => i.title)).toEqual([
       "needle 100%",
     ]);
+    // D1 rejects LIKE patterns over 50 bytes, but the API accepts 100-character searches.
+    const long = `100%_${"é中".repeat(45)}`;
+    await seedTrace(db, { ownerId: other, title: `Long ${long}`, expiresAt: NOW + 1000 });
+    await seedTrace(db, { ownerId: other, description: `Long ${long}`, expiresAt: NOW + 1000 });
+    await seedTrace(db, { ownerId: other, title: `Long 100xx${long.slice(5)}`, expiresAt: NOW + 1000 });
+    expect((await repos.traces.listByOwner(other, q({ q: `lONG ${long}` }), NOW)).items).toHaveLength(2);
+    // Only ASCII letters ignore case.
+    expect((await repos.traces.listByOwner(other, q({ q: "É中" }), NOW)).items).toHaveLength(0);
     expect((await repos.traces.listByOwner(uid, q({ tag: "odd" }), NOW)).items).toHaveLength(2);
     expect((await repos.traces.listByOwner(uid, q({ visibility: "unlisted_link" }), NOW)).items).toHaveLength(
       1,

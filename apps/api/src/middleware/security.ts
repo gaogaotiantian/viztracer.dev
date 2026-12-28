@@ -30,12 +30,18 @@ export function appSecurityHeaders(viewerOrigin: string): Record<string, string>
   };
 }
 
-/** Adds the app security headers to every Worker response (unless a route already set its own value). */
+/**
+ * Adds the app security headers to every Worker response, and `private, no-store` to every API response (unless a
+ * route already set its own value).
+ */
 export function securityHeaders(): MiddlewareHandler<Env> {
   return async (c, next) => {
     await next();
     for (const [k, v] of Object.entries(appSecurityHeaders(c.env.VIEWER_ORIGIN))) {
       if (!c.res.headers.has(k)) c.res.headers.set(k, v);
+    }
+    if (c.req.path.startsWith("/api/") && !c.res.headers.has("Cache-Control")) {
+      c.res.headers.set("Cache-Control", "private, no-store");
     }
   };
 }

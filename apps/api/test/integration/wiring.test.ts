@@ -68,6 +68,19 @@ describe("same-site CSRF through the real app", () => {
     expect(res.status).toBe(404);
     expect(ApiErrorSchema.parse(await res.json()).error.code).toBe("NOT_FOUND");
   });
+
+  it("authenticated JSON is never cacheable, and routes keep their own Cache-Control", async () => {
+    for (const [path, status] of [
+      ["/api/v1/traces", 200],
+      ["/api/v1/traces/tr_csrfcheck0001", 404],
+    ] as const) {
+      const res = await call(path, { headers: { Cookie: cookie } });
+      expect(res.status, path).toBe(status);
+      expect(res.headers.get("Cache-Control"), path).toBe("private, no-store");
+    }
+    const share = await call("/api/v1/share/OgTokenNeverUsed000001");
+    expect(share.headers.get("Cache-Control")).toBe("no-store");
+  });
 });
 
 describe("/s/:token through the real app", () => {
