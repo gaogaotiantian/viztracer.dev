@@ -1,4 +1,5 @@
 // PLAN §17.1 E2E rows 1b, 2b, 3 (local /embed inspect). These depend on M4's /embed bridge.
+import { writeFile } from "node:fs/promises";
 import { errors } from "@playwright/test";
 import { sessionCookieForApp } from "./support/api";
 import { e2eTrace } from "./support/fixture";
@@ -132,6 +133,19 @@ test.describe("local zero-upload inspect (/embed)", () => {
     expect(await clickPythonSlice(page, frame)).toMatch(SOURCE_PANEL);
     expect(watch.appRequests.filter((request) => request.url.includes("/api/v1/uploads"))).toEqual([]);
     expect(watch.externalUrls()).toEqual([]);
+  });
+
+  test("local inspect opens an uncompressed trace larger than Perfetto's 64 MiB message limit", async ({
+    page,
+  }, testInfo) => {
+    // Pad between the events so the source, at the end of the file, sits beyond the 64 MiB boundary.
+    const file = testInfo.outputPath("large.json");
+    await writeFile(file, TRACE.toString().replace("},{", `},${" ".repeat(65 * 1024 * 1024)}{`));
+    await page.goto("/");
+    await page.getByTestId("mode-view").click();
+    await page.getByTestId("dropzone-input").setInputFiles(file);
+    const frame = await perfettoFrame(page);
+    expect(await clickPythonSlice(page, frame)).toMatch(SOURCE_PANEL);
   });
 
   test("@m4 local inspect leaves no cached_traces entries on the viewer origin", async ({ page }) => {
