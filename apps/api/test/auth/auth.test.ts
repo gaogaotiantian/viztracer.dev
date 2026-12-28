@@ -66,6 +66,35 @@ describe("session resolution and /me", () => {
     expect(MeResponseSchema.parse(await bad.json()).user).toBeNull();
   });
 
+  it("renews the cookie when it extends an active session, but never undoes a sign-out", async () => {
+    const id = await seedUser(env.DB);
+    const sessionCookies = (res: Response) =>
+      res.headers.getSetCookie().filter((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`));
+    const headers = { Cookie: await seedSession(id, "tok_renew_1") }; // One day left of 30.
+
+    const [renewed, ...rest] = sessionCookies(await t.request("/api/v1/user-only", { headers }));
+    expect(rest).toEqual([]);
+    expect(renewed?.startsWith(`${headers.Cookie};`)).toBe(true);
+    expect(renewed).toMatch(/Max-Age=2592000/i);
+    for (const attribute of [/; Secure/i, /; HttpOnly/i, /SameSite=Lax/i, /Path=\/(;|$)/]) {
+      expect(renewed).toMatch(attribute);
+    }
+    // Just extended, so the next request has nothing to renew.
+    expect(sessionCookies(await t.request("/api/v1/user-only", { headers }))).toEqual([]);
+
+    const signOut = await t.request("/api/auth/sign-out", {
+      method: "POST",
+      headers: {
+        Cookie: await seedSession(id, "tok_renew_2"),
+        "Content-Type": "application/json",
+        Origin: "https://app.test",
+      },
+      body: "{}",
+    });
+    expect(sessionCookies(signOut)).toHaveLength(1);
+    expect(sessionCookies(signOut)[0]).toMatch(/Max-Age=0/i);
+  });
+
   it("isAdmin only for ids in ADMIN_USER_IDS; suspended and deleting users are blocked", async () => {
     const admin = await seedUser(env.DB, { id: "user_admin" });
     const adminCookie = await seedSession(admin, "tok_admin_1");
