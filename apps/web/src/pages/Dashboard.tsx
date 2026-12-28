@@ -1,4 +1,4 @@
-import type { ListTracesQueryInput, TraceItem } from "@vt/contracts";
+import type { ListTracesQueryInput, ListTracesResponse, PatchTraceRequest, TraceItem } from "@vt/contracts";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { LinkIcon, PencilIcon, TrashIcon } from "../components/icons";
@@ -14,17 +14,24 @@ import {
   FIELD_SM,
   LinkButton,
   Modal,
+  Notice,
   PageTitle,
   textLink,
 } from "../components/ui";
-import { api, errorMessage } from "../lib/api";
+import { api, errorCodeOf, errorMessage } from "../lib/api";
 import { formatBytes, formatCountdown, formatDate } from "../lib/format";
 import { useSession } from "../lib/session";
-import { parseTags } from "../lib/upload";
+import { parseTags, tagsError } from "../lib/upload";
+import { useOnReturn } from "../lib/useOnReturn";
 
 type Sort = NonNullable<ListTracesQueryInput["sort"]>;
 
 export function DashboardPage() {
+  // Start over if another tab switched accounts, so nothing of the previous account stays on screen.
+  return <TraceDashboard key={useSession().me?.user?.id} />;
+}
+
+function TraceDashboard() {
   const { me, refresh } = useSession();
   const [q, setQ] = useState("");
   const [tag, setTag] = useState("");
@@ -35,8 +42,10 @@ export function DashboardPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [sharing, setSharing] = useState<TraceItem | null>(null);
+  const [editing, setEditing] = useState<TraceItem | null>(null);
   const [deleting, setDeleting] = useState<TraceItem | null>(null);
   const generation = useRef(0);
+  const removed = useRef(new Set<string>());
 
   function invalidate() {
     generation.current++;
@@ -83,7 +92,50 @@ export function DashboardPage() {
     };
   }, [load]);
 
-  const replace = (t: TraceItem) => setItems((prev) => prev.map((x) => (x.id === t.id ? t : x)));
+  // Catch up with other tabs on return: a trace shared there must not keep saying "Private" here.
+  useOnReturn(() => {
+    void refresh();
+    if (loading) return;
+    setError(null);
+    void catchUp();
+  });
+  async function catchUp() {
+    const requestGeneration = ++generation.current;
+    try {
+      const fresh: TraceItem[] = [];
+      let after: string | null = null;
+      do {
+        const res: ListTracesResponse = await api.listTraces(query(after ?? undefined));
+        if (requestGeneration !== generation.current) return;
+        fresh.push(...res.items);
+        after = res.nextCursor;
+      } while (after && fresh.length < items.length);
+      // Anything changed or deleted here while the request was running wins over its response.
+      setItems((prev) =>
+        fresh
+          .filter((t) => !removed.current.has(t.id))
+          .map((t) => prev.find((x) => x.id === t.id && x.updatedAt >= t.updatedAt) ?? t),
+      );
+      setSharing((prev) => fresh.find((t) => t.id === prev?.id && t.updatedAt > prev.updatedAt) ?? prev);
+      setCursor(after);
+    } catch (e) {
+      if (requestGeneration === generation.current) setError(errorMessage(e));
+    }
+  }
+
+  function replace(t: TraceItem) {
+    const newer = (x: TraceItem) => (x.id === t.id && t.updatedAt >= x.updatedAt ? t : x);
+    setItems((prev) => prev.map(newer));
+    setSharing((prev) => prev && newer(prev));
+  }
+  function remove(t: TraceItem) {
+    setItems((prev) => prev.filter((x) => x.id !== t.id));
+    void refresh();
+  }
+  function onGone(t: TraceItem) {
+    remove(t);
+    setError(`“${t.title}” is no longer available.`);
+  }
   const vis = useVisibilityChange(api, replace);
 
   if (!me) return null;
@@ -95,6 +147,12 @@ export function DashboardPage() {
         <PageTitle className="">Your traces</PageTitle>
         {!empty && <LinkButton to="/">Upload</LinkButton>}
       </div>
+      {me.user?.status === "suspended" && (
+        <Notice tone="warn">
+          Your account is suspended. Uploads and changes are disabled, but you can still view, download and
+          delete your traces.
+        </Notice>
+      )}
       <QuotaMeter me={me} />
       {!empty && (
         <div className="flex flex-wrap gap-2 text-sm">
@@ -192,7 +250,9 @@ export function DashboardPage() {
                   trace={t}
                   canExtend={me.limits.canExtendExpiry}
                   onUpdated={replace}
+                  onGone={() => onGone(t)}
                   onVisibility={(v) => vis.request(t, v)}
+                  onEdit={() => setEditing(t)}
                   onShare={() => setSharing(t)}
                   onDelete={() => setDeleting(t)}
                 />
@@ -202,21 +262,17 @@ export function DashboardPage() {
         </div>
       )}
       {cursor && (
-        <Button variant="secondary" disabled={loading} onClick={() => void load(cursor)}>
+        <Button
+          variant="secondary"
+          disabled={loading}
+          onClick={() => void load(cursor, ++generation.current)}
+        >
           Load more
         </Button>
       )}
       {vis.pendingWarning && <SourceShareWarning onConfirm={vis.confirm} onCancel={vis.cancel} />}
-      {sharing && (
-        <ShareModal
-          trace={sharing}
-          onClose={() => setSharing(null)}
-          onUpdated={(t) => {
-            replace(t);
-            setSharing(t);
-          }}
-        />
-      )}
+      {sharing && <ShareModal trace={sharing} onClose={() => setSharing(null)} onUpdated={replace} />}
+      {editing && <EditTraceModal trace={editing} onUpdated={replace} onClose={() => setEditing(null)} />}
       {deleting && (
         <Modal title="Delete trace?" onClose={() => setDeleting(null)}>
           <p className="mb-4 text-sm">This permanently deletes “{deleting.title}”.</p>
@@ -229,12 +285,14 @@ export function DashboardPage() {
               onClick={async () => {
                 const target = deleting;
                 setDeleting(null);
+                setError(null);
                 try {
                   await api.deleteTrace(target.id);
-                  setItems((prev) => prev.filter((x) => x.id !== target.id));
-                  await refresh();
+                  removed.current.add(target.id);
+                  remove(target);
                 } catch (e) {
-                  setError(errorMessage(e));
+                  if (errorCodeOf(e) === "NOT_FOUND") onGone(target);
+                  else setError(errorMessage(e));
                 }
               }}
             >
@@ -251,25 +309,32 @@ function TraceRow({
   trace,
   canExtend,
   onUpdated,
+  onGone,
   onVisibility,
+  onEdit,
   onShare,
   onDelete,
 }: {
   trace: TraceItem;
   canExtend: boolean;
   onUpdated(t: TraceItem): void;
+  onGone(): void;
   onVisibility(v: TraceItem["visibility"]): void;
+  onEdit(): void;
   onShare(): void;
   onDelete(): void;
 }) {
-  const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  async function patch(body: Parameters<typeof api.patchTrace>[1]) {
+  const [extended, setExtended] = useState(false);
+  async function extend() {
     setError(null);
+    setExtended(false);
     try {
-      onUpdated((await api.patchTrace(trace.id, body)).trace);
+      onUpdated((await api.patchTrace(trace.id, { extendExpiry: true })).trace);
+      setExtended(true);
     } catch (e) {
-      setError(errorMessage(e));
+      if (errorCodeOf(e) === "NOT_FOUND") onGone();
+      else setError(errorMessage(e));
     }
   }
   return (
@@ -314,15 +379,13 @@ function TraceRow({
       <td className="inline-flex items-center gap-1 whitespace-nowrap text-slate-600 sm:table-cell sm:px-3 sm:py-2 sm:text-inherit">
         {formatCountdown(trace.expiresAt)}
         {canExtend && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="ml-1"
-            onClick={() => void patch({ extendExpiry: true })}
-          >
+          <Button variant="ghost" size="sm" className="ml-1" onClick={() => void extend()}>
             Extend
           </Button>
         )}
+        <span role="status" className="text-xs text-emerald-700">
+          {extended && "Extended"}
+        </span>
       </td>
       <td className="block pt-1 sm:table-cell sm:px-3 sm:py-2 sm:pt-2">
         <div className="flex gap-2 sm:flex-nowrap">
@@ -330,7 +393,7 @@ function TraceRow({
             label="Edit"
             icon={<PencilIcon className="h-4 w-4" />}
             collapse="mid"
-            onClick={() => setEditing(true)}
+            onClick={onEdit}
           />
           <ActionButton
             label="Share"
@@ -346,7 +409,6 @@ function TraceRow({
             onClick={onDelete}
           />
         </div>
-        {editing && <EditTraceModal trace={trace} onUpdated={onUpdated} onClose={() => setEditing(false)} />}
       </td>
     </tr>
   );
@@ -362,9 +424,14 @@ function EditTraceModal({
   onClose(): void;
 }) {
   const id = useId();
-  const [title, setTitle] = useState(trace.title);
-  const [description, setDescription] = useState(trace.description);
-  const [tags, setTags] = useState(trace.tags.join(", "));
+  const [initial] = useState({
+    title: trace.title,
+    description: trace.description,
+    tags: trace.tags.join(", "),
+  });
+  const [title, setTitle] = useState(initial.title);
+  const [description, setDescription] = useState(initial.description);
+  const [tags, setTags] = useState(initial.tags);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
@@ -374,14 +441,19 @@ function EditTraceModal({
         onSubmit={async (event) => {
           event.preventDefault();
           if (saving) return;
+          // Only send what was edited: this copy may be older than what another tab saved.
+          const body: PatchTraceRequest = {
+            ...(title === initial.title ? {} : { title: title.trim() }),
+            ...(description === initial.description ? {} : { description: description.trim() }),
+            ...(tags === initial.tags ? {} : { tags: parseTags(tags) }),
+          };
+          if (Object.keys(body).length === 0) return onClose();
+          const invalid = body.tags && tagsError(body.tags);
+          if (invalid) return setError(invalid);
           setSaving(true);
           setError(null);
           try {
-            const result = await api.patchTrace(trace.id, {
-              title: title.trim(),
-              description: description.trim(),
-              tags: parseTags(tags),
-            });
+            const result = await api.patchTrace(trace.id, body);
             onUpdated(result.trace);
             onClose();
           } catch (error) {

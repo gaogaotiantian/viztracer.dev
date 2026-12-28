@@ -18,7 +18,7 @@ export function formatDate(ms: number): string {
 export function formatCountdown(targetMs: number, nowMs: number = Date.now()): string {
   const diff = targetMs - nowMs;
   if (diff <= 0) return "expired";
-  const mins = Math.floor(diff / 60_000);
+  const mins = Math.round(diff / 60_000);
   const days = Math.floor(mins / 1440);
   const hours = Math.floor((mins % 1440) / 60);
   if (days > 0) return `in ${days}d ${hours}h`;

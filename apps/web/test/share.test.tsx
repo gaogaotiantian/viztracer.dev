@@ -5,7 +5,7 @@ import {
   type PatchTraceRequest,
   type TraceItem,
 } from "@vt/contracts";
-import { act } from "react";
+import { act, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ShareModal } from "../src/components/ShareModal";
 import { AnonDeleteModal } from "../src/pages/ShareView";
@@ -18,13 +18,19 @@ afterEach(() => {
   view = null;
 });
 
-function fakeApi(patches: PatchTraceRequest[]): ApiClient {
+function fakeApi(patches: PatchTraceRequest[], current = traceItem()): ApiClient {
   const client = createApiClient({ baseUrl: "", fetch: async () => new Response(null, { status: 500 }) });
+  client.getTrace = async () => ({ trace: current, viewCount: null });
   client.patchTrace = async (_id, body) => {
     patches.push(body);
     return { trace: traceItem({ visibility: "unlisted_link", shareUrl: "https://app.example/s/tok" }) };
   };
   return client;
+}
+
+function StatefulShareModal({ client }: { client: ApiClient }) {
+  const [trace, setTrace] = useState(traceItem());
+  return <ShareModal trace={trace} onClose={() => {}} onUpdated={setTrace} client={client} />;
 }
 
 it("explains an anonymous delete token mismatch without claiming the link expired", async () => {
@@ -86,6 +92,48 @@ describe("ShareModal", () => {
     await flush();
     expect(view.byTestId("source-share-warning")).toBeNull();
     expect(patches).toEqual([{ visibility: "unlisted_link" }]);
+  });
+
+  it("shows the live link when the trace was shared elsewhere, never a stale private state", async () => {
+    const live = traceItem({
+      visibility: "unlisted_link",
+      shareUrl: "https://app.example/s/live",
+      updatedAt: Date.now() + 60_000,
+    });
+    const client = fakeApi([], live);
+    const getTrace = vi
+      .fn<ApiClient["getTrace"]>()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValue({ trace: live, viewCount: null });
+    client.getTrace = getTrace;
+    view = await render(<StatefulShareModal client={client} />);
+    expect(view.container.textContent).toContain("Couldn't check who can view this trace.");
+    expect(view.byTestId("visibility-private")).toBeNull();
+    await click(
+      Array.from(view.container.querySelectorAll("button")).find((b) => b.textContent === "Try again") ??
+        null,
+    );
+    expect(view.byTestId("visibility-unlisted")?.getAttribute("aria-checked")).toBe("true");
+    expect((view.byTestId("share-url") as HTMLInputElement).value).toBe("https://app.example/s/live");
+  });
+
+  it("ignores a check that a newer change has overtaken", async () => {
+    const onUpdated = vi.fn();
+    const live = traceItem({ visibility: "unlisted_link", updatedAt: Date.now() + 60_000 });
+    view = await render(
+      <ShareModal trace={live} onClose={() => {}} onUpdated={onUpdated} client={fakeApi([])} />,
+    );
+    expect(view.byTestId("visibility-unlisted")?.getAttribute("aria-checked")).toBe("true");
+    expect(onUpdated).not.toHaveBeenCalled();
+  });
+
+  it("always sends an explicit Only me choice", async () => {
+    const patches: PatchTraceRequest[] = [];
+    view = await render(
+      <ShareModal trace={traceItem()} onClose={() => {}} onUpdated={() => {}} client={fakeApi(patches)} />,
+    );
+    await click(view.byTestId("visibility-private"));
+    expect(patches).toEqual([{ visibility: "private" }]);
   });
 
   it("Escape returns from the warning to the share dialog", async () => {

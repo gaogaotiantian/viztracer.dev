@@ -1,6 +1,7 @@
 import type { ApiClient, TraceItem } from "@vt/contracts";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api as defaultApi, errorMessage } from "../lib/api";
+import { useOnReturn } from "../lib/useOnReturn";
 import { Button, CopyField, ErrorText, Modal, Notice, Segmented } from "./ui";
 
 /** Confirmation shown before a source-bearing trace becomes link-shared (PLAN §7.2). */
@@ -60,7 +61,8 @@ export function useVisibilityChange(
   }
   return {
     request(trace, visibility) {
-      if (visibility === trace.visibility) return;
+      // `trace` may be out of date, so "private" is always sent: skipping it could leave a live link.
+      if (visibility === trace.visibility && visibility !== "private") return;
       if (visibility === "unlisted_link" && trace.hasSourceCode) setPending(trace);
       else void apply(trace, visibility);
     },
@@ -88,6 +90,30 @@ export function ShareModal({
 }) {
   const vis = useVisibilityChange(client, onUpdated);
   const [rotateError, setRotateError] = useState<string | null>(null);
+  // The caller's copy may predate a change made in another tab, so show nothing until it is confirmed.
+  const [check, setCheck] = useState<"checking" | "ready" | { error: string }>("checking");
+  const checkId = useRef(0);
+  const latest = useRef({ trace, onUpdated });
+  latest.current = { trace, onUpdated };
+  const recheck = useCallback(async () => {
+    const id = ++checkId.current;
+    try {
+      const { trace: current } = await client.getTrace(trace.id);
+      if (id !== checkId.current) return;
+      // Ignore a response that was overtaken by a change made here.
+      if (current.updatedAt > latest.current.trace.updatedAt) latest.current.onUpdated(current);
+      setCheck("ready");
+    } catch (e) {
+      if (id === checkId.current) setCheck({ error: errorMessage(e) });
+    }
+  }, [client, trace.id]);
+  useEffect(() => {
+    void recheck();
+    return () => {
+      checkId.current++;
+    };
+  }, [recheck]);
+  useOnReturn(() => void recheck());
   const visibilityRef = useRef<HTMLDivElement>(null);
   const hadWarning = useRef(false);
   useLayoutEffect(() => {
@@ -105,6 +131,23 @@ export function ShareModal({
       {vis.pendingWarning ? (
         <div data-testid="source-share-warning">
           <SourceShareWarningContent onConfirm={vis.confirm} onCancel={vis.cancel} />
+        </div>
+      ) : check === "checking" ? (
+        <p role="status" className="text-sm text-slate-500">
+          Checking who can view this trace…
+        </p>
+      ) : check !== "ready" ? (
+        <div className="space-y-3">
+          <ErrorText>Couldn't check who can view this trace. {check.error}</ErrorText>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setCheck("checking");
+              void recheck();
+            }}
+          >
+            Try again
+          </Button>
         </div>
       ) : (
         <div className="space-y-4 text-sm">
