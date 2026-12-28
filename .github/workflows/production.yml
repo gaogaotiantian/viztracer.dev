@@ -1,0 +1,116 @@
+name: Production
+run-name: Release ${{ inputs.tag }} to production
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag on the current main commit (e.g. v1.0.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify the release tag and successful main deployment
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main && "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "::error::Run from main with a stable vX.Y.Z tag"; exit 1;
+          }
+          [[ "$(git rev-parse --verify "refs/tags/$TAG^{commit}")" == "$GITHUB_SHA" ]] || {
+            echo "::error::Tag must point to the main commit selected for this run"; exit 1;
+          }
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA&status=success")
+          for run in $(jq -r '.workflow_runs[].id' <<< "$runs"); do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" |
+              jq -e 'any(.jobs[]; .name == "deploy staging" and .conclusion == "success")' >/dev/null; then
+              exit 0
+            fi
+          done
+          echo "::error::No successful staging deployment for this commit"
+          exit 1
+
+  deploy:
+    needs: verify
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm sync:perfetto
+      - name: Build production assets
+        env:
+          VITE_APP_ORIGIN: https://viztracer.dev
+          VITE_VIEWER_ORIGIN: https://viewer.viztracer.dev
+          VITE_TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY_PRODUCTION }}
+          VITE_ALLOW_TEST_TURNSTILE: "0"
+        run: |
+          pnpm --filter @vt/web build
+          grep -Fq 'frame-src https://viewer.viztracer.dev ' apps/web/dist/_headers
+          if grep -Fq 'X-Robots-Tag: noindex' apps/web/dist/_headers; then exit 1; fi
+
+      - name: Check production bindings, migrate D1 and deploy both Workers
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PRODUCTION_API_TOKEN }}
+          WRANGLER_SEND_METRICS: "false"
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${CLOUDFLARE_API_TOKEN:?Missing production deployment token}"
+          [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-f0-9]{32}$ ]]
+          db_id=$(pnpm --filter @vt/api exec wrangler d1 list --json |
+            jq -er '[.[] | select(.name == "vt-api-production")] | select(length == 1) | .[0].uuid')
+          [[ "$db_id" =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]]
+          sed -i "s/<production-d1-id>/$db_id/; s/<production-account-id>/$CLOUDFLARE_ACCOUNT_ID/" apps/api/wrangler.jsonc
+
+          check_secrets() {
+            local package=$1 names key
+            shift
+            names=$(pnpm --filter "$package" exec wrangler secret list --env production --format json | jq -r '.[].name')
+            for key in "$@"; do
+              grep -Fxq "$key" <<< "$names" || { echo "::error::Missing $package secret $key"; exit 1; }
+            done
+          }
+          check_secrets @vt/viewer TICKET_HMAC_KEYS
+          check_secrets @vt/api TICKET_HMAC_KEYS BETTER_AUTH_SECRET IP_HASH_SALT TURNSTILE_SECRET_KEY \
+            GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET
+
+          pnpm --filter @vt/api exec wrangler d1 migrations apply DB --remote --env production
+          pnpm --filter @vt/viewer exec wrangler deploy --env production
+          pnpm --filter @vt/api exec wrangler deploy --env production
+
+      - name: Smoke test public hosts after launch
+        if: vars.PRODUCTION_LIVE == 'true'
+        run: |
+          curl -fsS --retry 3 https://viztracer.dev/api/v1/me | jq -e 'has("user") and .user == null'
+          curl -fsS --retry 3 https://viewer.viztracer.dev/embed | grep -F 'content="https://viztracer.dev"' > /dev/null

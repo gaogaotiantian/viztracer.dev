@@ -35,7 +35,7 @@
       "name": "vt-viewer-production",
       "workers_dev": false,
       "preview_urls": false,
-      "routes": [{ "pattern": "viewer.viztracer.dev", "custom_domain": true }],
+      // Attach viewer.viztracer.dev in Cloudflare at launch. Routine deployments leave DNS alone.
       "r2_buckets": [{ "binding": "TRACE_BUCKET", "bucket_name": "vt-traces-production" }],
       "analytics_engine_datasets": [{ "binding": "ANALYTICS", "dataset": "vt_events" }],
       "vars": {
