@@ -39,6 +39,8 @@ export function errorMessage(err: unknown): string {
     }
     return MESSAGES[err.code];
   }
+  // fetch() rejects with a TypeError when the request never got a response.
+  if (err instanceof TypeError) return "Couldn't reach the server. Check your connection and try again.";
   if (err instanceof Error) return err.message;
   return String(err);
 }

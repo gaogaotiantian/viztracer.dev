@@ -1,5 +1,13 @@
 import type { ReactNode } from "react";
-import { createBrowserRouter, Navigate, Outlet, RouterProvider, useLocation } from "react-router";
+import {
+  createBrowserRouter,
+  Navigate,
+  Outlet,
+  type RouteObject,
+  RouterProvider,
+  ScrollRestoration,
+  useLocation,
+} from "react-router";
 import { Layout } from "./components/Layout";
 import { SignInButtons } from "./components/SignInButtons";
 import { SiteBrand } from "./components/SiteBrand";
@@ -42,7 +50,7 @@ function RequireUser({ children, admin = false }: { children: ReactNode; admin?:
   return <>{children}</>;
 }
 
-const router = createBrowserRouter([
+const routes: RouteObject[] = [
   {
     element: <Layout />,
     children: [
@@ -95,7 +103,18 @@ const router = createBrowserRouter([
       { path: "/s/:token", element: <ShareViewPage /> },
     ],
   },
-]);
+];
+
+function Root() {
+  return (
+    <>
+      <ScrollRestoration />
+      <Outlet />
+    </>
+  );
+}
+
+const router = createBrowserRouter([{ element: <Root />, children: routes }]);
 
 export function App() {
   return (

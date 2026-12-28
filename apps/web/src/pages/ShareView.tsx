@@ -12,22 +12,24 @@ import { WasmWarningBanner } from "../components/WasmWarningBanner";
 import { VIZTRACER_URL } from "../config";
 import { api, errorCodeOf, errorMessage } from "../lib/api";
 import { formatBytes, formatCountdown } from "../lib/format";
+import { usePageTitle } from "../lib/usePageTitle";
 
 export function ShareViewPage() {
   const { token = "" } = useParams();
   const [share, setShare] = useState<PublicShareResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const [downloadError, setDownloadError] = useState(false);
   const [reporting, setReporting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleted, setDeleted] = useState(false);
+  usePageTitle(deleted ? "Trace deleted" : share?.trace.title);
 
   const load = useCallback(async () => {
     setError(null);
     try {
       setShare(await api.getShare(token));
     } catch (e) {
-      setError(errorMessage(e));
+      setError(e);
     }
   }, [token]);
   useEffect(() => {
@@ -54,7 +56,8 @@ export function ShareViewPage() {
       </div>
     );
   }
-  if (error && !share) return <TraceUnavailable error={error} backTo="/" backLabel="Back home" />;
+  if (error && !share)
+    return <TraceUnavailable error={error} onRetry={() => void load()} backTo="/" backLabel="Back home" />;
   if (!share) return <div className="p-6 text-sm text-slate-500">Loading…</div>;
   const t = share.trace;
 
@@ -103,7 +106,7 @@ export function ShareViewPage() {
           </Link>
         </span>
       </ViewerToolbar>
-      <ErrorText>{error}</ErrorText>
+      <ErrorText>{error ? errorMessage(error) : null}</ErrorText>
       {downloadError && (
         <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm text-red-700" role="alert">
           Couldn't download this trace.{" "}

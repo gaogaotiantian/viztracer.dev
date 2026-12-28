@@ -23,6 +23,26 @@ test("dashboard distinguishes empty storage from filtered results", async ({ con
   await expect(page.getByTestId("trace-table")).toContainText("Dashboard state test");
 });
 
+test("pages open at the top with their own title, and Back restores the scroll position", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 800, height: 300 });
+  await page.goto("/about");
+  await expect(page).toHaveTitle("How it works - viztracer.dev");
+  await page.evaluate(() => window.scrollTo(0, 200));
+  // A Playwright click may scroll first and change the position being tested.
+  await page.getByRole("link", { name: "Compare plans" }).evaluate((link: HTMLElement) => link.click());
+  await expect(page).toHaveTitle("Plans and limits - viztracer.dev");
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  await page.goBack();
+  await expect(page).toHaveTitle("How it works - viztracer.dev");
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(200);
+  await page.getByRole("link", { name: "viztracer.dev", exact: true }).click();
+  await expect(page).toHaveTitle("viztracer.dev - view & share VizTracer traces");
+  await page.goto("/no-such-page");
+  await expect(page).toHaveTitle("Page not found - viztracer.dev");
+});
+
 test("status pages provide a site-branded home link", async ({ page }) => {
   await page.goto("/t/tr_123456789012");
   await expect(page.getByRole("heading", { name: "Sign in required" })).toBeVisible();

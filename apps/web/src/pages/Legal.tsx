@@ -33,8 +33,8 @@ const PAGES: Record<string, { title: string; body: () => ReactNode }> = {
     body: () => (
       <>
         <p>
-          <strong>Local inspection never uploads.</strong> “Inspect locally” processes your file entirely in
-          your browser; no bytes or telemetry about it are sent to us.
+          <strong>Local inspection never uploads.</strong> “View locally” processes your file entirely in your
+          browser; no bytes or telemetry about it are sent to us.
         </p>
         <p>
           <strong>Uploads.</strong> When you upload, we store the gzip-compressed trace in Cloudflare R2 and
@@ -52,8 +52,7 @@ const PAGES: Record<string, { title: string; body: () => ReactNode }> = {
           including share links (<code>/s/…</code>) and short-lived viewer tickets (<code>/t/…</code>) — and
           are retained for about 7 days. Our own application logs redact tokens. Cloudflare D1 keeps
           point-in-time backups (“Time Travel”) for 30 days, so deleted metadata can persist in backups for up
-          to 30 days. We use cookieless Cloudflare Web Analytics for aggregate page statistics and salted,
-          daily-rotating IP-prefix hashes for abuse limits.
+          to 30 days. We use salted, daily-rotating IP-prefix hashes for abuse limits.
         </p>
         <p>
           <strong>Deletion.</strong> Deleting a trace removes the stored file immediately (with automatic

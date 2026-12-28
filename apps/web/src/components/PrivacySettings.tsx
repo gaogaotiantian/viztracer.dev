@@ -132,7 +132,8 @@ export function PrivacySettings({
             </div>
           )}
           <p className="border-t border-slate-100 pt-4 text-xs leading-relaxed text-slate-500">
-            print/logging output and function arguments are never scrubbed.
+            Print and log output, function arguments, return values, variables, exception messages and custom
+            events are not scrubbed.
           </p>
         </div>
       )}
@@ -175,7 +176,8 @@ function LockedPrivacyChange() {
         className="absolute right-0 bottom-full z-30 w-60 max-w-[75vw] pb-2"
       >
         <span className="block rounded-lg bg-slate-900 px-3 py-2 text-sm leading-5 text-white shadow-lg">
-          Sign in for free to change privacy settings. Logs and function arguments are never scrubbed.
+          Sign in for free to change privacy settings. Print and log output, function arguments, return
+          values, variables, exception messages and custom events are not scrubbed.
         </span>
       </span>
     </span>
