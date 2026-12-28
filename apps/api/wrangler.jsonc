@@ -75,7 +75,7 @@
       "name": "vt-api-production",
       "workers_dev": false,
       "preview_urls": false,
-      "routes": [{ "pattern": "viztracer.dev", "custom_domain": true }],
+      // Attach viztracer.dev in Cloudflare at launch. Routine deployments leave DNS alone.
       "d1_databases": [
         {
           "binding": "DB",
@@ -91,7 +91,7 @@
         { "name": "RL_UPLOAD", "namespace_id": "1202", "simple": { "limit": 10, "period": 60 } }
       ],
       "triggers": { "crons": ["0 * * * *"] },
-      "observability": { "enabled": true },
+      "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
       "vars": {
         "APP_ORIGIN": "https://viztracer.dev",
         "VIEWER_ORIGIN": "https://viewer.viztracer.dev",
