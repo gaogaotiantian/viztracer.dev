@@ -1,16 +1,24 @@
-import { resolveAuthContext } from "@vt/auth";
+import { isSessionCookie, resolveAuthContext } from "@vt/auth";
 import { ApiError, type UserProfile } from "@vt/contracts";
 import type { AppEnv, AppVariables } from "@vt/contracts/env";
 import type { Context, MiddlewareHandler } from "hono";
 
 type Env = { Bindings: AppEnv; Variables: AppVariables };
 
-/** Sets `c.var.auth` for every request. Requires `c.var.services` (set earlier by the app wiring). */
+/**
+ * Sets `c.var.auth` for every request and renews the session cookie of active users. Requires `c.var.services` (set
+ * earlier by the app wiring).
+ */
 export function authContext(): MiddlewareHandler<Env> {
   return async (c, next) => {
     const { users, now } = c.var.services;
-    c.set("auth", await resolveAuthContext({ request: c.req.raw, env: c.env, users, now }));
+    const { auth, renewedCookie } = await resolveAuthContext({ request: c.req.raw, env: c.env, users, now });
+    c.set("auth", auth);
     await next();
+    // Signing in, signing out and deleting the account set this cookie themselves; never override that.
+    if (renewedCookie && !c.res.headers.getSetCookie().some(isSessionCookie)) {
+      c.res.headers.append("Set-Cookie", renewedCookie);
+    }
   };
 }
 
