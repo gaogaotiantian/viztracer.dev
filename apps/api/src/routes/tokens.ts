@@ -23,6 +23,18 @@ function requireSessionUser(c: CoreContext, opts: { allowSuspended?: boolean } =
   return requireUser(c, opts);
 }
 
+/**
+ * Every token-management request names the account the page is showing. If the session now belongs to another account
+ * (signed in as someone else in another tab), nothing is listed, created or deleted for that other account.
+ */
+function requireDisplayedAccount(user: UserProfile, displayed: string | undefined): void {
+  if (displayed !== user.id) {
+    throw new ApiError("FORBIDDEN", "You are signed in as a different account", {
+      reason: "account_mismatch",
+    });
+  }
+}
+
 export function createTokenRoutes(): Hono<CoreEnv> {
   const app = new Hono<CoreEnv>();
   const read = limit("tokens:read");
@@ -40,6 +52,7 @@ export function createTokenRoutes(): Hono<CoreEnv> {
   // Suspended users may still see and revoke their tokens.
   app.get("/api/v1/tokens", read, async (c) => {
     const user = requireSessionUser(c, { allowSuspended: true });
+    requireDisplayedAccount(user, c.req.query("userId"));
     const items = await c.var.services.apiTokens.listByUser(user.id);
     const body: ListApiTokensResponse = { items: items.map(toApiTokenView) };
     return c.json(body);
@@ -48,6 +61,7 @@ export function createTokenRoutes(): Hono<CoreEnv> {
   app.post("/api/v1/tokens", write, async (c) => {
     const user = requireSessionUser(c);
     const input = await parseJsonBody(c, CreateApiTokenRequestSchema);
+    requireDisplayedAccount(user, input.userId);
     const { apiTokens, now } = c.var.services;
     const t = now();
     const generated = await generateApiToken();
@@ -81,6 +95,7 @@ export function createTokenRoutes(): Hono<CoreEnv> {
 
   app.delete("/api/v1/tokens/:id", write, async (c) => {
     const user = requireSessionUser(c, { allowSuspended: true });
+    requireDisplayedAccount(user, c.req.query("userId"));
     const id = parseOr404(ApiTokenIdSchema, c.req.param("id"));
     if (!(await c.var.services.apiTokens.deleteOwned(user.id, id))) {
       throw new ApiError("NOT_FOUND", "Access token not found");

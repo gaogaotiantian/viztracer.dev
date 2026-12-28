@@ -31,7 +31,7 @@ function type(el: Element | null, value: string) {
 it("creates a token, shows the secret once, and forgets it when the dialog closes", async () => {
   const listTokens = vi.spyOn(api, "listTokens").mockResolvedValue({ items: [] });
   const createToken = vi.spyOn(api, "createToken").mockResolvedValue({ token, secret: SECRET });
-  view = await render(<AccessTokens canCreate />);
+  view = await render(<AccessTokens userId="user_1" canCreate />);
   await flush();
   expect(view.container.textContent).toContain("No access tokens yet.");
 
@@ -42,7 +42,12 @@ it("creates a token, shows the secret once, and forgets it when the dialog close
     document.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   });
   await flush();
-  expect(createToken).toHaveBeenCalledWith({ name: "My laptop", scopes: ["traces:read"], expiresInDays: 90 });
+  expect(createToken).toHaveBeenCalledWith({
+    userId: "user_1",
+    name: "My laptop",
+    scopes: ["traces:read"],
+    expiresInDays: 90,
+  });
   expect(
     (view.byTestId("token-secret") as HTMLInputElement | null)?.value ?? document.body.innerHTML,
   ).toContain(SECRET);
@@ -67,7 +72,7 @@ it("creates a token, shows the secret once, and forgets it when the dialog close
 it("lists but cannot create for a suspended account, and deletes after confirmation", async () => {
   vi.spyOn(api, "listTokens").mockResolvedValue({ items: [{ ...token, expiresAt: 1 }] });
   const deleteToken = vi.spyOn(api, "deleteToken").mockResolvedValue(undefined);
-  view = await render(<AccessTokens canCreate={false} />);
+  view = await render(<AccessTokens userId="user_1" canCreate={false} />);
   await flush();
   expect(view.byTestId("new-token")).toBeNull();
   expect(view.byTestId("token-list")?.textContent).toContain("Expired");
@@ -77,7 +82,7 @@ it("lists but cannot create for a suspended account, and deletes after confirmat
   await click(button("Delete"));
   expect(deleteToken).not.toHaveBeenCalled();
   await click(button("Delete token"));
-  expect(deleteToken).toHaveBeenCalledWith(token.id);
+  expect(deleteToken).toHaveBeenCalledWith("user_1", token.id);
 });
 
 it("says nothing was deleted when the token is already gone or belongs to another account", async () => {
@@ -86,7 +91,7 @@ it("says nothing was deleted when the token is already gone or belongs to anothe
     new ApiClientError({ status: 404, code: "NOT_FOUND", message: "Access token not found" }),
   );
   const onSessionChanged = vi.fn();
-  view = await render(<AccessTokens canCreate onSessionChanged={onSessionChanged} />);
+  view = await render(<AccessTokens userId="user_1" canCreate onSessionChanged={onSessionChanged} />);
   await flush();
   const button = (label: string) =>
     Array.from(document.querySelectorAll("button")).find((b) => b.textContent === label) ?? null;
@@ -96,4 +101,56 @@ it("says nothing was deleted when the token is already gone or belongs to anothe
   expect(onSessionChanged).toHaveBeenCalled();
   expect(view.container.querySelector('[role="alert"]')).toBeNull();
   expect(view.container.textContent).toContain("nothing was deleted");
+});
+
+it("shows and changes nothing when the session now belongs to a different account", async () => {
+  const mismatch = () =>
+    new ApiClientError({
+      status: 403,
+      code: "FORBIDDEN",
+      message: "You are signed in as a different account",
+      details: { reason: "account_mismatch" },
+    });
+  const listTokens = vi.spyOn(api, "listTokens").mockResolvedValue({ items: [token] });
+  vi.spyOn(api, "createToken").mockRejectedValue(mismatch());
+  vi.spyOn(api, "deleteToken").mockRejectedValue(mismatch());
+  const onAccountMismatch = vi.fn();
+  view = await render(<AccessTokens userId="user_1" canCreate onAccountMismatch={onAccountMismatch} />);
+  await flush();
+  expect(listTokens).toHaveBeenCalledWith("user_1");
+
+  await click(view.byTestId("new-token"));
+  await act(async () => type(document.querySelector('input[aria-label="Token name"]'), "laptop"));
+  await act(async () => {
+    document.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  await flush();
+  expect(view.byTestId("token-created")).toBeNull();
+  expect(onAccountMismatch).toHaveBeenCalledTimes(1);
+  expect(view.container.textContent).not.toContain(token.name);
+
+  // Showing the tab again reloads the list.
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await flush();
+  expect(view.container.textContent).toContain(token.name);
+  await click(
+    Array.from(view.container.querySelectorAll("button")).find((b) => b.textContent === "Delete") ?? null,
+  );
+  await click(
+    Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "Delete token") ?? null,
+  );
+  await flush();
+  expect(onAccountMismatch).toHaveBeenCalledTimes(2);
+  expect(view.container.textContent).not.toContain(token.name);
+
+  // The list itself is refused too: the other account's tokens are never shown under this account's name.
+  listTokens.mockRejectedValue(mismatch());
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await flush();
+  expect(onAccountMismatch).toHaveBeenCalledTimes(3);
+  expect(view.container.textContent).not.toContain(token.name);
 });

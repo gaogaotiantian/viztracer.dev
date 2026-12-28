@@ -39,6 +39,8 @@ describe("logger redaction", () => {
     const out = JSON.stringify(redact({ msg: `bad header ${secret}`, nested: [`x=${secret}&y=1`] }));
     expect(out).not.toContain(secret);
     expect(out).toContain("x=[redacted]&y=1");
+    const named = Object.assign(new Error("boom"), { name: secret });
+    expect(JSON.stringify(redact({ [secret]: 1, err: named }))).not.toContain(secret);
     expect(redact("GET /api/v1/share/AAAAAAAAAAAAAAAAAAAAAA/report failed")).toBe(
       "GET /api/v1/share/[redacted]/report failed",
     );

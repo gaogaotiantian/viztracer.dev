@@ -5,7 +5,7 @@ import {
   type ApiTokenView,
   MAX_API_TOKENS_PER_USER,
 } from "@vt/contracts";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../lib/api";
 import { formatCountdown, formatDate } from "../lib/format";
 import {
@@ -34,13 +34,22 @@ function accessLabel(scopes: ApiTokenScope[]): string {
 }
 
 /** Settings section for Personal Access Tokens, which the VizTracer command line uses to sign in (PLAN §14.5). */
+const isAccountMismatch = (err: unknown) =>
+  err instanceof ApiClientError && err.details?.reason === "account_mismatch";
+
 export function AccessTokens({
+  userId,
   canCreate,
   onSessionChanged,
+  onAccountMismatch,
 }: {
+  /** The account this page is showing. Mount with `key={userId}` so another account never inherits this state. */
+  userId: string;
   canCreate: boolean;
-  /** Called when a token turns out not to belong to the current session (signed in as someone else in another tab). */
+  /** Re-check who is signed in (the tab was shown again, or a token was not found). */
   onSessionChanged?: () => void;
+  /** The server says the session belongs to a different account than `userId`: nothing was shown or changed. */
+  onAccountMismatch?: () => void;
 }) {
   const [tokens, setTokens] = useState<ApiTokenView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -48,17 +57,39 @@ export function AccessTokens({
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<ApiTokenView | null>(null);
 
+  // Only the newest list request may update the list, so a slow earlier response cannot bring back a deleted token.
+  const generation = useRef(0);
   const load = useCallback(async () => {
+    const requested = ++generation.current;
     try {
-      setTokens((await api.listTokens()).items);
+      const { items } = await api.listTokens(userId);
+      if (requested !== generation.current) return;
+      setTokens(items);
       setError(null);
     } catch (err) {
+      if (requested !== generation.current) return;
+      if (isAccountMismatch(err)) {
+        // Never show one account's tokens under another account's name.
+        setTokens([]);
+        onAccountMismatch?.();
+        return;
+      }
       setError(errorMessage(err));
     }
-  }, []);
+  }, [userId, onAccountMismatch]);
   useEffect(() => {
     void load();
   }, [load]);
+  // The session may have changed in another tab; re-check the account and the list when this tab is shown again.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      onSessionChanged?.();
+      void load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [load, onSessionChanged]);
 
   const now = Date.now();
   const atLimit = (tokens?.length ?? 0) >= MAX_API_TOKENS_PER_USER;
@@ -128,7 +159,13 @@ export function AccessTokens({
       )}
       {creating && (
         <CreateTokenModal
+          userId={userId}
           onCreated={() => void load()}
+          onAccountMismatch={() => {
+            setCreating(false);
+            setTokens([]);
+            onAccountMismatch?.();
+          }}
           onClose={() => {
             setCreating(false);
             void load();
@@ -137,15 +174,20 @@ export function AccessTokens({
       )}
       {deleting && (
         <DeleteTokenModal
+          userId={userId}
           token={deleting}
+          onAccountMismatch={() => {
+            setDeleting(null);
+            setTokens([]);
+            onAccountMismatch?.();
+          }}
           onClose={() => setDeleting(null)}
           onDeleted={() => {
             setDeleting(null);
             void load();
           }}
           onMissing={() => {
-            // 404: already deleted elsewhere, or this tab's session now belongs to another account. Either way nothing
-            // was deleted here, so say only that and show the current session's account and tokens.
+            // 404: this account no longer has the token (deleted in another tab). Nothing was deleted here.
             setDeleting(null);
             setNotice("That token was not found, so nothing was deleted. It may already have been deleted.");
             onSessionChanged?.();
@@ -157,7 +199,17 @@ export function AccessTokens({
   );
 }
 
-function CreateTokenModal({ onClose, onCreated }: { onClose(): void; onCreated(): void }) {
+function CreateTokenModal({
+  userId,
+  onClose,
+  onCreated,
+  onAccountMismatch,
+}: {
+  userId: string;
+  onClose(): void;
+  onCreated(): void;
+  onAccountMismatch(): void;
+}) {
   const [name, setName] = useState("");
   const [access, setAccess] = useState<Access>("write");
   const [days, setDays] = useState(API_TOKEN_DEFAULT_EXPIRY_DAYS);
@@ -191,6 +243,7 @@ function CreateTokenModal({ onClose, onCreated }: { onClose(): void; onCreated()
           setError(null);
           try {
             const res = await api.createToken({
+              userId,
               name: name.trim(),
               scopes: SCOPES[access],
               expiresInDays: days,
@@ -198,6 +251,10 @@ function CreateTokenModal({ onClose, onCreated }: { onClose(): void; onCreated()
             setSecret(res.secret);
             onCreated();
           } catch (err) {
+            if (isAccountMismatch(err)) {
+              onAccountMismatch();
+              return;
+            }
             setError(
               err instanceof ApiClientError && err.code === "QUOTA_EXCEEDED"
                 ? `You have ${MAX_API_TOKENS_PER_USER} tokens, the maximum. Delete one to create another.`
@@ -268,12 +325,16 @@ function CreateTokenModal({ onClose, onCreated }: { onClose(): void; onCreated()
 }
 
 function DeleteTokenModal({
+  userId,
   token,
   onClose,
   onDeleted,
   onMissing,
+  onAccountMismatch,
 }: {
+  userId: string;
   token: ApiTokenView;
+  onAccountMismatch(): void;
   onClose(): void;
   onDeleted(): void;
   onMissing(): void;
@@ -299,10 +360,11 @@ function DeleteTokenModal({
               setBusy(true);
               setError(null);
               try {
-                await api.deleteToken(token.id);
+                await api.deleteToken(userId, token.id);
                 onDeleted();
               } catch (err) {
-                if (err instanceof ApiClientError && err.code === "NOT_FOUND") onMissing();
+                if (isAccountMismatch(err)) onAccountMismatch();
+                else if (err instanceof ApiClientError && err.code === "NOT_FOUND") onMissing();
                 else {
                   setError(errorMessage(err));
                   setBusy(false);

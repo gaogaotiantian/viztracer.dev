@@ -58,7 +58,8 @@ describe("schemas", () => {
   });
 
   it("access token names reject control and text-direction characters but keep ordinary unicode", () => {
-    const parse = (name: string) => CreateApiTokenRequestSchema.safeParse({ name, scopes: ["traces:read"] });
+    const parse = (name: string) =>
+      CreateApiTokenRequestSchema.safeParse({ userId: "user_1", name, scopes: ["traces:read"] });
     expect(parse("  CI – büro 😀 ")).toMatchObject({
       success: true,
       data: { name: "CI – büro 😀", expiresInDays: 90 },

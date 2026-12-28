@@ -95,6 +95,11 @@ export type ApiTokenView = z.infer<typeof ApiTokenViewSchema>;
 const UNSAFE_NAME_CHARS = /[\p{Cc}\u061C\u200E\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069]/u;
 
 export const CreateApiTokenRequestSchema = z.object({
+  /**
+   * The account the page is showing. The server refuses to create the token if the session belongs to a different
+   * account (signed in as someone else in another tab), so a secret is never issued for an unexpected account.
+   */
+  userId: z.string().min(1).max(128),
   // Shown in Settings and printed by CLIs, so it must not carry terminal escapes or reorder surrounding text.
   name: z
     .string()

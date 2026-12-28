@@ -39,7 +39,8 @@ Rules a client must follow:
 
 Only the routes on this page accept a token. Everything else, including account deletion, token
 management and admin routes, returns `403 FORBIDDEN`. Writes also need an account in good standing:
-a suspended account can still read.
+a suspended account can still read and download its own traces, but its public links return `404`
+until the suspension is lifted. Download URLs issued before the suspension work until they expire.
 
 ## Errors
 
@@ -208,4 +209,5 @@ All need `traces:write`.
 ## After a token is deleted
 
 New requests fail at once. Download URLs already issued keep working until they expire (up to 5
-minutes), and public links stay active until the owner rotates them or makes the trace private.
+minutes), and public links stay active until the owner rotates them or makes the trace private (or the account is
+suspended, see above).
