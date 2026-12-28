@@ -106,6 +106,7 @@ export function HomePage() {
                 navigate("/", { replace: true });
                 chooseMode("upload");
                 setUploadFile(localFile);
+                setLocalFile(null);
               }}
             >
               Upload &amp; share
@@ -156,7 +157,11 @@ export function HomePage() {
                     onRetrySession={refresh}
                     options={options}
                     onOptionsChange={setOptions}
-                    onFile={setUploadFile}
+                    onFile={(file) => {
+                      // Browser history must not reopen an earlier local view: leaving it would upload again.
+                      setLocalFile(null);
+                      setUploadFile(file);
+                    }}
                     onReset={() => setUploadFile(null)}
                     onView={openLocally}
                     onSignIn={openSignIn}
