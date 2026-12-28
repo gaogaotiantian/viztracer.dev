@@ -284,7 +284,8 @@ export function AdminPage() {
                     Restore
                   </Button>
                 )}
-                {(r.traceState === "active" || r.traceState === "quarantined") && (
+                {/* Also for deleted traces: takedown blocks the file from being uploaded again. */}
+                {r.traceState !== null && r.traceState !== "pending" && (
                   <Button
                     size="sm"
                     variant="danger-outline"

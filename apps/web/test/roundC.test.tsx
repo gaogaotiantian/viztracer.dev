@@ -150,6 +150,7 @@ it("offers moderation actions only for eligible trace states and owners", async 
       { ...base, id: "active" },
       { ...base, id: "quarantined", traceState: "quarantined" },
       { ...base, id: "anonymous", traceState: "quarantined", traceOwnerId: null },
+      { ...base, id: "deleted", traceState: "deleted" },
       { ...base, id: "gone", traceState: null },
       { ...base, id: "resolved", traceState: null, status: "dismissed" },
     ],
@@ -163,6 +164,7 @@ it("offers moderation actions only for eligible trace states and owners", async 
   expect(rows.map((row) => Array.from(row.querySelectorAll("button")).map((b) => b.textContent))).toEqual([
     ["Quarantine", "Takedown", "Dismiss"],
     ["Restore", "Takedown", "Dismiss"],
+    ["Takedown", "Dismiss"],
     ["Takedown", "Dismiss"],
     ["Dismiss"],
     [],
