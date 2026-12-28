@@ -1,6 +1,6 @@
 import type { ApiClient, TraceItem } from "@vt/contracts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api as defaultApi, errorMessage } from "../lib/api";
+import { api as defaultApi, errorCodeOf, errorMessage } from "../lib/api";
 import { useOnReturn } from "../lib/useOnReturn";
 import { Button, CopyField, ErrorText, Modal, Notice, Segmented } from "./ui";
 
@@ -36,6 +36,7 @@ function SourceShareWarningContent({ onConfirm, onCancel }: { onConfirm(): void;
 export function useVisibilityChange(
   client: ApiClient,
   onUpdated: (t: TraceItem) => void,
+  onGone?: (t: TraceItem) => void,
 ): {
   request(trace: TraceItem, visibility: TraceItem["visibility"]): void;
   pendingWarning: TraceItem | null;
@@ -54,7 +55,8 @@ export function useVisibilityChange(
       const { trace: updated } = await client.patchTrace(trace.id, { visibility });
       onUpdated(updated);
     } catch (e) {
-      setError(errorMessage(e));
+      if (onGone && errorCodeOf(e) === "NOT_FOUND") onGone(trace);
+      else setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -96,6 +98,7 @@ export function ShareModal({
   const latest = useRef({ trace, onUpdated });
   latest.current = { trace, onUpdated };
   const recheck = useCallback(async () => {
+    setCheck("checking");
     const id = ++checkId.current;
     try {
       const { trace: current } = await client.getTrace(trace.id);
@@ -139,13 +142,7 @@ export function ShareModal({
       ) : check !== "ready" ? (
         <div className="space-y-3">
           <ErrorText>Couldn't check who can view this trace. {check.error}</ErrorText>
-          <Button
-            variant="secondary"
-            onClick={() => {
-              setCheck("checking");
-              void recheck();
-            }}
-          >
+          <Button variant="secondary" onClick={() => void recheck()}>
             Try again
           </Button>
         </div>

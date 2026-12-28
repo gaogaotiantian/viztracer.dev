@@ -1,4 +1,4 @@
-import type { ListTracesQueryInput, ListTracesResponse, PatchTraceRequest, TraceItem } from "@vt/contracts";
+import type { ListTracesQueryInput, PatchTraceRequest, TraceItem } from "@vt/contracts";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { LinkIcon, PencilIcon, TrashIcon } from "../components/icons";
@@ -45,7 +45,6 @@ function TraceDashboard() {
   const [editing, setEditing] = useState<TraceItem | null>(null);
   const [deleting, setDeleting] = useState<TraceItem | null>(null);
   const generation = useRef(0);
-  const removed = useRef(new Set<string>());
 
   function invalidate() {
     generation.current++;
@@ -92,51 +91,33 @@ function TraceDashboard() {
     };
   }, [load]);
 
-  // Catch up with other tabs on return: a trace shared there must not keep saying "Private" here.
-  useOnReturn(() => {
-    void refresh();
-    if (loading) return;
-    setError(null);
-    void catchUp();
-  });
-  async function catchUp() {
-    const requestGeneration = ++generation.current;
-    try {
-      const fresh: TraceItem[] = [];
-      let after: string | null = null;
-      do {
-        const res: ListTracesResponse = await api.listTraces(query(after ?? undefined));
-        if (requestGeneration !== generation.current) return;
-        fresh.push(...res.items);
-        after = res.nextCursor;
-      } while (after && fresh.length < items.length);
-      // Anything changed or deleted here while the request was running wins over its response.
-      setItems((prev) =>
-        fresh
-          .filter((t) => !removed.current.has(t.id))
-          .map((t) => prev.find((x) => x.id === t.id && x.updatedAt >= t.updatedAt) ?? t),
-      );
-      setSharing((prev) => fresh.find((t) => t.id === prev?.id && t.updatedAt > prev.updatedAt) ?? prev);
-      setCursor(after);
-    } catch (e) {
-      if (requestGeneration === generation.current) setError(errorMessage(e));
-    }
+  const latest = useRef({ load, loading });
+  latest.current = { load, loading };
+  // A list requested before a change made here may not include it, so ask again.
+  function reloadIfPending() {
+    if (latest.current.loading) void latest.current.load(undefined, ++generation.current);
   }
-
   function replace(t: TraceItem) {
-    const newer = (x: TraceItem) => (x.id === t.id && t.updatedAt >= x.updatedAt ? t : x);
-    setItems((prev) => prev.map(newer));
-    setSharing((prev) => prev && newer(prev));
+    setItems((prev) => prev.map((x) => (x.id === t.id ? t : x)));
+    setSharing((prev) => (prev?.id === t.id ? t : prev));
+    reloadIfPending();
   }
   function remove(t: TraceItem) {
     setItems((prev) => prev.filter((x) => x.id !== t.id));
+    reloadIfPending();
     void refresh();
   }
   function onGone(t: TraceItem) {
     remove(t);
     setError(`“${t.title}” is no longer available.`);
   }
-  const vis = useVisibilityChange(api, replace);
+  const vis = useVisibilityChange(api, replace, onGone);
+  // Another tab may have changed these rows, e.g. shared a trace that still says "Private" here.
+  useOnReturn(() => {
+    if (loading || items.length === 0 || sharing || editing || deleting || vis.pendingWarning) return;
+    void refresh();
+    void load(undefined, ++generation.current);
+  });
 
   if (!me) return null;
   const filtered = Boolean(q.trim() || tag.trim() || visibility);
@@ -251,7 +232,10 @@ function TraceDashboard() {
                   canExtend={me.limits.canExtendExpiry}
                   onUpdated={replace}
                   onGone={() => onGone(t)}
-                  onVisibility={(v) => vis.request(t, v)}
+                  onVisibility={(v) => {
+                    setError(null);
+                    vis.request(t, v);
+                  }}
                   onEdit={() => setEditing(t)}
                   onShare={() => setSharing(t)}
                   onDelete={() => setDeleting(t)}
@@ -262,11 +246,7 @@ function TraceDashboard() {
         </div>
       )}
       {cursor && (
-        <Button
-          variant="secondary"
-          disabled={loading}
-          onClick={() => void load(cursor, ++generation.current)}
-        >
+        <Button variant="secondary" disabled={loading} onClick={() => void load(cursor)}>
           Load more
         </Button>
       )}
@@ -288,7 +268,6 @@ function TraceDashboard() {
                 setError(null);
                 try {
                   await api.deleteTrace(target.id);
-                  removed.current.add(target.id);
                   remove(target);
                 } catch (e) {
                   if (errorCodeOf(e) === "NOT_FOUND") onGone(target);
@@ -424,14 +403,10 @@ function EditTraceModal({
   onClose(): void;
 }) {
   const id = useId();
-  const [initial] = useState({
-    title: trace.title,
-    description: trace.description,
-    tags: trace.tags.join(", "),
-  });
-  const [title, setTitle] = useState(initial.title);
-  const [description, setDescription] = useState(initial.description);
-  const [tags, setTags] = useState(initial.tags);
+  const savedTags = trace.tags.join(", ");
+  const [title, setTitle] = useState(trace.title);
+  const [description, setDescription] = useState(trace.description);
+  const [tags, setTags] = useState(savedTags);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
@@ -443,9 +418,9 @@ function EditTraceModal({
           if (saving) return;
           // Only send what was edited: this copy may be older than what another tab saved.
           const body: PatchTraceRequest = {
-            ...(title === initial.title ? {} : { title: title.trim() }),
-            ...(description === initial.description ? {} : { description: description.trim() }),
-            ...(tags === initial.tags ? {} : { tags: parseTags(tags) }),
+            ...(title === trace.title ? {} : { title: title.trim() }),
+            ...(description === trace.description ? {} : { description: description.trim() }),
+            ...(tags === savedTags ? {} : { tags: parseTags(tags) }),
           };
           if (Object.keys(body).length === 0) return onClose();
           const invalid = body.tags && tagsError(body.tags);
