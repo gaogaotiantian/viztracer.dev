@@ -216,7 +216,16 @@ describe("DELETE /api/v1/me", () => {
     for (const r of rows.results) await put(r.r2_key);
     const keyOf = (traceId: string) => rows.results.find((r) => r.id === traceId)?.r2_key ?? "";
 
-    const res = await t.request("/api/v1/me", { method: "DELETE", headers: { Cookie: cookie } });
+    // The page must name the account it shows: a stale tab's confirmation for someone else deletes nothing.
+    for (const path of ["/api/v1/me", "/api/v1/me?userId=user_someone_else"]) {
+      const stale = await t.request(path, { method: "DELETE", headers: { Cookie: cookie } });
+      expect(stale.status).toBe(403);
+      expect(await stale.json()).toMatchObject({ error: { details: { reason: "account_mismatch" } } });
+      expect(stale.headers.getSetCookie().some((c) => /Max-Age=0/i.test(c))).toBe(false);
+    }
+    expect(await env.DB.prepare("SELECT 1 AS x FROM users WHERE id = ?").bind(id).first()).not.toBeNull();
+
+    const res = await t.request(`/api/v1/me?userId=${id}`, { method: "DELETE", headers: { Cookie: cookie } });
     expect(res.status).toBe(204);
     // Only the clearing cookie: this session was due for renewal, which must not be sent as well.
     expect(res.headers.getSetCookie().filter((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`))).toEqual([
@@ -257,6 +266,19 @@ describe("DELETE /api/v1/me", () => {
         expect(r.r2_purged_at).not.toBeNull();
         expect(await env.TRACE_BUCKET.head(keyOf(r.id))).toBeNull();
       }
+    }
+  });
+
+  it("suspended and already-deleting users can still finish deleting their own account", async () => {
+    for (const status of ["suspended", "deleting"] as const) {
+      const id = await seedUser(env.DB, { status });
+      const cookie = await seedSession(id, `tok_rerun_${status}`);
+      const res = await t.request(`/api/v1/me?userId=${id}`, {
+        method: "DELETE",
+        headers: { Cookie: cookie },
+      });
+      expect(res.status).toBe(204);
+      expect(await env.DB.prepare("SELECT 1 AS x FROM users WHERE id = ?").bind(id).first()).toBeNull();
     }
   });
 

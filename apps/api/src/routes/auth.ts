@@ -2,7 +2,7 @@ import { createAuth, SESSION_COOKIE_NAME } from "@vt/auth";
 import { type MeResponse, TIER_LIMITS, utcDay } from "@vt/contracts";
 import type { AppEnv, AppVariables } from "@vt/contracts/env";
 import { Hono } from "hono";
-import { getAuthUser } from "../middleware/auth";
+import { getAuthUser, requireDisplayedAccount } from "../middleware/auth";
 
 const R2_DELETE_CHUNK = 1000;
 
@@ -46,6 +46,8 @@ export function createAuthRoutes() {
   // PLAN §13.2C. Intentionally not behind requireUser(): suspended / already-deleting users may (re)run deletion.
   app.delete("/api/v1/me", async (c) => {
     const user = getAuthUser(c);
+    // `?userId=` is the account the page shows: a confirmation typed for one account must never delete another.
+    requireDisplayedAccount(user, c.req.query("userId"));
     const { users, traces, obs, now } = c.var.services;
 
     const begun = await users.beginAccountDeletion(user.id, now());

@@ -235,10 +235,10 @@ describe("token route allowlist and scopes", () => {
     const trace = await seedTrace(env.DB, { ownerId: owner, createdAt: Date.now() });
     const json = { "Content-Type": "application/json" };
     for (const [method, path, headers] of [
-      ["GET", "/api/v1/tokens", {}],
+      ["GET", `/api/v1/tokens?userId=${owner}`, {}],
       ["POST", "/api/v1/tokens", json],
-      ["DELETE", `/api/v1/tokens/${token.id}`, {}],
-      ["DELETE", "/api/v1/me", {}],
+      ["DELETE", `/api/v1/tokens/${token.id}?userId=${owner}`, {}],
+      ["DELETE", `/api/v1/me?userId=${owner}`, {}],
       ["GET", "/api/auth/get-session", {}],
       ["POST", "/api/v1/share/OgTokenNeverUsed000001/report", json],
       ["GET", "/s/OgTokenNeverUsed000001", {}],
@@ -383,7 +383,8 @@ describe("token management", () => {
     });
     expect(await errorCode(invalid)).toBe("VALIDATION_ERROR");
 
-    expect((await call("/api/v1/me", { method: "DELETE", headers: { Cookie: cookie } })).status).toBe(204);
+    const gone = await call(`/api/v1/me?userId=${owner}`, { method: "DELETE", headers: { Cookie: cookie } });
+    expect(gone.status).toBe(204);
     expect((await callRaw("/api/v1/me", { headers: bearer(first.secret) })).status).toBe(401);
   });
 });

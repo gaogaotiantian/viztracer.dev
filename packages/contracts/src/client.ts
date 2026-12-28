@@ -92,7 +92,8 @@ export interface UploadInput {
 
 export interface ApiClient {
   me(): Promise<MeResponse>;
-  deleteMe(): Promise<void>;
+  /** `userId` is the account the page shows; refused (403, `details.reason: "account_mismatch"`) if the session is another's. */
+  deleteMe(userId: string): Promise<void>;
   /** Personal Access Tokens: browser session only (a token can never manage tokens). */
   /** `userId` is the account the page shows; the server refuses (403, `details.reason: "account_mismatch"`) if the session is another account's. */
   listTokens(userId: string): Promise<ListApiTokensResponse>;
@@ -198,7 +199,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
 
   return {
     me: () => json(MeResponseSchema, "GET", apiPaths.me()),
-    deleteMe: () => empty("DELETE", apiPaths.me()),
+    deleteMe: (userId) => empty("DELETE", `${apiPaths.me()}?userId=${encodeURIComponent(userId)}`),
     listTokens: (userId) =>
       json(ListApiTokensResponseSchema, "GET", `${apiPaths.tokens()}?userId=${encodeURIComponent(userId)}`),
     createToken: (body) => json(CreateApiTokenResponseSchema, "POST", apiPaths.tokens(), body),

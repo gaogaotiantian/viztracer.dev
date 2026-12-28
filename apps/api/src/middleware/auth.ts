@@ -140,3 +140,16 @@ export function getAuthUser(c: Context<Env>): UserProfile {
   if (!user) throw new ApiError("UNAUTHORIZED", "Sign in required");
   return user;
 }
+
+/**
+ * Account-level browser requests (token management, account deletion) name the account the page is showing. If the
+ * session now belongs to another account (signed in as someone else in another tab), the request is refused, so a stale
+ * page never acts on an account it is not displaying.
+ */
+export function requireDisplayedAccount(user: UserProfile, displayed: string | undefined): void {
+  if (displayed !== user.id) {
+    throw new ApiError("FORBIDDEN", "You are signed in as a different account", {
+      reason: "account_mismatch",
+    });
+  }
+}

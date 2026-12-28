@@ -149,6 +149,68 @@ it("resets account deletion confirmation and error after closing", async () => {
   expect((view.container.querySelector('button[type="submit"]') as HTMLButtonElement).disabled).toBe(true);
 });
 
+it("deletes only the displayed account, and deletes nothing after an account switch in another tab", async () => {
+  vi.spyOn(api, "listTokens").mockResolvedValue({ items: [] });
+  vi.spyOn(api, "me").mockResolvedValue(userMe);
+  const deleteMe = vi.spyOn(api, "deleteMe").mockRejectedValue(
+    new ApiClientError({
+      status: 403,
+      code: "FORBIDDEN",
+      message: "You are signed in as a different account",
+      details: { reason: "account_mismatch" },
+    }),
+  );
+  view = await render(
+    <SessionProvider initial={userMe}>
+      <SettingsPage />
+    </SessionProvider>,
+  );
+  await click(view.byTestId("delete-account"));
+  expect(view.container.querySelector("form")?.textContent).toContain(userMe.user?.email);
+  const input = view.container.querySelector('input[aria-label="Type delete to confirm"]');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "delete");
+    input?.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    view?.container
+      .querySelector("form")
+      ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  expect(deleteMe).toHaveBeenCalledWith(userMe.user?.id);
+  expect(view.container.querySelector('input[aria-label="Type delete to confirm"]')).toBeNull();
+  expect(view.container.textContent).toContain("nothing was changed");
+});
+
+it("a confirmation typed for one account is gone the moment another account is displayed", async () => {
+  vi.spyOn(api, "listTokens").mockResolvedValue({ items: [] });
+  const other = {
+    ...userMe,
+    user: userMe.user && { ...userMe.user, id: "user_2", email: "bob@example.com" },
+  };
+  vi.spyOn(api, "me").mockResolvedValue(other);
+  const deleteMe = vi.spyOn(api, "deleteMe").mockResolvedValue(undefined);
+  view = await render(
+    <SessionProvider initial={userMe}>
+      <SettingsPage />
+    </SessionProvider>,
+  );
+  await click(view.byTestId("delete-account"));
+  const input = view.container.querySelector('input[aria-label="Type delete to confirm"]');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "delete");
+    input?.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  // The tab is shown again after signing in as someone else elsewhere: the session is re-read.
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await act(async () => {});
+  expect(view.container.textContent).toContain("bob@example.com");
+  expect(view.container.querySelector('input[aria-label="Type delete to confirm"]')).toBeNull();
+  expect(deleteMe).not.toHaveBeenCalled();
+});
+
 it("only reports a successful clipboard write and selects text on failure", async () => {
   const writeText = vi.fn().mockRejectedValueOnce(new Error("denied")).mockResolvedValueOnce(undefined);
   vi.stubGlobal("navigator", { clipboard: { writeText } });
