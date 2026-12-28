@@ -49,11 +49,11 @@ const PAGES: Record<string, { title: string; body: () => ReactNode }> = {
           <code>__Host-vt_session</code>, is set on this site only and never on the viewer domain.
         </p>
         <p>
-          <strong>Logs & backups.</strong> Cloudflare edge and Worker invocation logs record request URLs —
-          including share links (<code>/s/…</code>) and short-lived viewer tickets (<code>/t/…</code>) — and
-          are retained for about 7 days. Our own application logs redact tokens. Cloudflare D1 keeps
-          point-in-time backups (“Time Travel”) for 30 days, so deleted metadata can persist in backups for up
-          to 30 days. We use salted, daily-rotating IP-prefix hashes for abuse limits.
+          <strong>Logs & backups.</strong> Our application logs are kept for about 7 days, with share links
+          and viewer tickets removed. Cloudflare, which hosts the site, processes request details such as IP
+          addresses and URLs to deliver and protect it. Cloudflare D1 keeps point-in-time backups (“Time
+          Travel”) for 30 days, so deleted metadata can persist in backups for up to 30 days. We use salted,
+          daily-rotating IP-prefix hashes for abuse limits.
         </p>
         <p>
           <strong>Deletion.</strong> Deleting a trace removes the stored file immediately (with automatic
