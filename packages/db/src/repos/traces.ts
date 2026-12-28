@@ -202,7 +202,10 @@ export function createTraceRepo(db: D1Database, opts: RepoOptions = {}): TraceRe
 
   async function findPublicByShareToken(shareToken: string, now: number) {
     const r = await q(
-      "SELECT * FROM traces WHERE share_token = ?1 AND state = 'active' AND visibility = 'unlisted_link' AND expires_at > ?2",
+      `SELECT * FROM traces WHERE share_token = ?1 AND state = 'active' AND visibility = 'unlisted_link'
+         AND expires_at > ?2
+         AND NOT EXISTS (
+           SELECT 1 FROM user_profiles p WHERE p.user_id = traces.owner_id AND p.status = 'suspended')`,
       shareToken,
       now,
     ).first<TraceRow>();

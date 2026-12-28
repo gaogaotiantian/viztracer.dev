@@ -52,6 +52,18 @@ describe("activation CAS", () => {
 });
 
 describe("owner operations", () => {
+  it("share links stop while their owner is suspended and work again afterwards", async () => {
+    const uid = await seedUser(db);
+    const trace = await activeOwned(uid);
+    const shared = await repos.traces.updateOwned(uid, trace.id, { visibility: "unlisted_link" }, NOW);
+    const open = async () => (await repos.traces.findPublicByShareToken(shared?.shareToken ?? "", NOW))?.id;
+    expect(await open()).toBe(trace.id);
+    await repos.users.setStatus(uid, "suspended", NOW);
+    expect(await open()).toBeUndefined();
+    await repos.users.setStatus(uid, "active", NOW);
+    expect(await open()).toBe(trace.id);
+  });
+
   it("find/list/update/rotate, visibility toggles share token, extend never shortens", async () => {
     const uid = await seedUser(db);
     const other = await seedUser(db);
