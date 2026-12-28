@@ -31,7 +31,8 @@ export const errorHandler: ErrorHandler<Env> = (err, c) => {
   const obs = c.get("services")?.obs;
   obs?.log("error", "unhandled_error", {
     requestId: rid,
-    path: new URL(c.req.url).pathname.replace(/^\/s\/[^/]+/, "/s/[redacted]"),
+    // The decoded path the router matched: `/sh%61re/<token>` in the raw URL would slip past log redaction.
+    path: c.req.path.replace(/^\/s\/[^/]+/, "/s/[redacted]"),
     error: err instanceof Error ? `${err.name}: ${err.message}` : String(err),
   });
   obs?.track({ type: "error_5xx", detail: err instanceof Error ? err.name : "unknown" });

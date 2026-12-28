@@ -1,7 +1,7 @@
 // PLAN §17.1 E2E rows 1, 2c, 4 (hosted iframe) for anonymous and signed-in uploads.
 
 import { fetchStoredTrace, sessionCookieForApp, shareViewUrl } from "./support/api";
-import { E2E_PATH_PREFIX, e2eTrace } from "./support/fixture";
+import { e2eTrace } from "./support/fixture";
 import { APP_ORIGIN } from "./support/stack";
 import { expect, test } from "./support/test";
 import {
@@ -25,8 +25,9 @@ test.describe("hosted view", () => {
     const shareUrl = await anonymousUpload(page, TRACE);
     const stored = await fetchStoredTrace(await shareViewUrl(shareUrl));
     expect(stored).toHaveProperty("metadata.viztracer_file_info.files", {});
-    expect(JSON.stringify(stored)).not.toContain(E2E_PATH_PREFIX);
+    expect(JSON.stringify(stored)).not.toContain("alice");
     expect(JSON.stringify(stored)).toContain("<project>/");
+    expect(JSON.stringify(stored)).toContain("<site-packages>/");
     expect(shareUrl).toMatch(new RegExp(`^${APP_ORIGIN}/s/[A-Za-z0-9_-]{16,64}$`));
     // Upload flows may fetch exactly one third-party script (the Turnstile widget); nothing else.
     expect(watch.externalUrls().every((url) => url === TURNSTILE_SCRIPT)).toBe(true);

@@ -2,6 +2,7 @@
 // Both modes share the same structural tracking (which container are we in?), driven by the scanner's key stack.
 
 import { ScrubberError } from "./errors";
+import { isUserPath, PathAnonymizer } from "./paths";
 import {
   type JsonScanner,
   LIT_TRUE,
@@ -64,16 +65,13 @@ const SEC_FUNCTIONS = 2;
 const MAX_TRACKED_IDS = 200_000;
 const MAX_MEMO = 200_000;
 
-export interface PathRewrite {
-  from: string;
-  to: string;
-}
-
 export interface TraceHandlerOptions {
   /** Pass 1 collects statistics; Pass 2 (rewrite) only transforms. */
   collect: boolean;
   stripSourceCode?: boolean;
-  anonymize?: PathRewrite | undefined;
+  anonymizePaths?: boolean;
+  /** The project folder found by Pass 1, if any. */
+  projectPath?: string | null;
 }
 
 export interface TraceStats {
@@ -92,10 +90,6 @@ export interface TraceStats {
   detectedPathPrefix: string | null;
   sensitiveCounts: { funcArgs: number; returnValue: number; print: number; logging: number; audit: number };
 }
-
-const isUserPath = (p: string): boolean =>
-  (p.startsWith("/") || /^[A-Za-z]:[\\/]/.test(p)) &&
-  !/(?:site|dist)-packages|[\\/]lib(?:64)?[\\/]python\d|[\\/]Lib[\\/]/.test(p);
 
 class PrefixTracker {
   private common: string | null = null;
@@ -122,21 +116,21 @@ class PrefixTracker {
   }
 }
 
-/** Locate the path in a VizTracer `func (<path>:<line>)` name. */
-function parseEventName(name: string, from?: string): { open: number; colon: number } | null {
+/** Where the path in a VizTracer `func (<path>:<line>)` name may start; function names and folders can have `(` too. */
+const PATH_START =
+  /\((?=\/|\\\\|[A-Za-z]:[\\/]|<(?:project|site-packages|python|share)(?:-\d+)?>\/|~(?:-\d+)?\/)/;
+
+/** Position of the `:` before the line number of a VizTracer `func (<path>:<line>)` name, or -1. */
+function pathEnd(name: string): number {
   const last = name.length - 1;
-  if (last < 3 || name.charCodeAt(last) !== 41) return null;
+  if (last < 3 || name.charCodeAt(last) !== 41) return -1;
   const colon = name.lastIndexOf(":");
-  if (colon < 0 || colon + 1 === last) return null;
+  if (colon < 0 || colon + 1 === last) return -1;
   for (let k = colon + 1; k < last; k++) {
     const c = name.charCodeAt(k);
-    if (c < 48 || c > 57) return null;
+    if (c < 48 || c > 57) return -1;
   }
-  // For rewriting, anchor on the selected prefix instead of a parenthesis inside the path.
-  // Inspection has no selected prefix and only tracks absolute user paths.
-  const open = from === undefined ? name.search(/\((?:\/|[A-Za-z]:[\\/])/) : name.indexOf(`(${from}`);
-  if (open < 0 || open >= colon || (from !== undefined && open + 1 + from.length > colon)) return null;
-  return { open, colon };
+  return colon;
 }
 
 const isFreeFormName = (name: string): boolean =>
@@ -163,7 +157,7 @@ export class TraceHandler implements ScanHandler {
   private s!: JsonScanner;
   private readonly collect: boolean;
   private readonly strip: boolean;
-  private readonly anon: PathRewrite | undefined;
+  private readonly anon: PathAnonymizer | undefined;
   private readonly prefix = new PrefixTracker();
 
   private inEvents = false;
@@ -197,7 +191,7 @@ export class TraceHandler implements ScanHandler {
   constructor(opts: TraceHandlerOptions) {
     this.collect = opts.collect;
     this.strip = opts.stripSourceCode === true;
-    this.anon = opts.anonymize;
+    if (opts.anonymizePaths === true) this.anon = new PathAnonymizer(opts.projectPath ?? null);
   }
 
   attach(scanner: JsonScanner): void {
@@ -291,7 +285,7 @@ export class TraceHandler implements ScanHandler {
         return null;
       }
       if (this.anon === undefined) return null;
-      return this.sec === SEC_FILES ? this.rewritePath(key) : this.rewriteName(key);
+      return this.sec === SEC_FILES ? this.anon.rewrite(key) : this.rewriteName(key);
     }
     if (d === 3) {
       if (this.inEvents) this.evField = id;
@@ -320,6 +314,16 @@ export class TraceHandler implements ScanHandler {
       if (this.collect) return this.evField === K_PH || this.evField === K_NAME ? WANT_DECODED : WANT_NONE;
       return this.anon !== undefined && this.evField === K_NAME ? WANT_DECODED : WANT_NONE;
     }
+    if (d === 4 && this.inEvents) {
+      // With --report_endpoint, the process name is the path of the script. VizTracer writes the event name first;
+      // if it is still unknown, this may be a process name.
+      return this.anon !== undefined &&
+        s.ids[3] === K_ARGS &&
+        s.ids[4] === K_NAME &&
+        (this.evName === "process_name" || this.evName === null)
+        ? WANT_DECODED
+        : WANT_NONE;
+    }
     if (d === 2) {
       return this.collect && this.inMeta && s.ids[2] === K_VERSION ? WANT_DECODED : WANT_NONE;
     }
@@ -345,6 +349,7 @@ export class TraceHandler implements ScanHandler {
         else this.evName = value;
         return null;
       }
+      this.evName = value;
       return this.rewriteName(value);
     }
     if (d === 2) {
@@ -355,7 +360,7 @@ export class TraceHandler implements ScanHandler {
       this.prefix.consider(value);
       return null;
     }
-    return this.rewritePath(value);
+    return this.anon?.rewrite(value) ?? null;
   }
 
   wantNumber(): boolean {
@@ -365,6 +370,9 @@ export class TraceHandler implements ScanHandler {
   }
 
   onNumber(v: number): void {
+    if (!Number.isFinite(v)) {
+      throw new ScrubberError("INVALID_TRACE_JSON", "A number in the trace is too large.");
+    }
     switch (this.evField) {
       case K_TS:
         this.evTs = v;
@@ -433,8 +441,9 @@ export class TraceHandler implements ScanHandler {
     if (ph === "X") {
       if (!this.seenNames.has(name)) {
         if (this.seenNames.size < MAX_MEMO) this.seenNames.add(name);
-        const loc = parseEventName(name);
-        if (loc !== null) this.prefix.consider(name.slice(loc.open + 1, loc.colon));
+        const end = pathEnd(name);
+        const parts = end < 0 ? [] : name.slice(0, end).split(PATH_START);
+        if (parts.length > 1) this.prefix.consider(parts[parts.length - 1] ?? "");
       }
     } else if (ph === "i") {
       if (name.startsWith("print - ")) c.print++;
@@ -445,13 +454,7 @@ export class TraceHandler implements ScanHandler {
 
   // ---- Pass 2 rewriting ---------------------------------------------------------------------------------------
 
-  private rewritePath(path: string): string | null {
-    const anon = this.anon;
-    if (anon === undefined || !path.startsWith(anon.from)) return null;
-    return anon.to + path.slice(anon.from.length);
-  }
-
-  /** `func (<from>rest:line)` → `func (<to>rest:line)`; free-form print/logging events are left alone. */
+  /** `func (<path>:line)` → `func (<anonymized path>:line)`; free-form print/logging events are left alone. */
   private rewriteName(name: string): string | null {
     const anon = this.anon;
     if (anon === undefined) return null;
@@ -459,9 +462,12 @@ export class TraceHandler implements ScanHandler {
     if (memo !== undefined) return memo;
     let result: string | null = null;
     if (!isFreeFormName(name)) {
-      const loc = parseEventName(name, anon.from);
-      if (loc !== null) {
-        result = name.slice(0, loc.open + 1) + anon.to + name.slice(loc.open + 1 + anon.from.length);
+      const end = pathEnd(name);
+      if (end >= 0) {
+        const [func = "", ...paths] = name.slice(0, end).split(PATH_START);
+        const rewritten =
+          func + paths.map((path) => `(${anon.rewrite(path) ?? path}`).join("") + name.slice(end);
+        if (rewritten !== name) result = rewritten;
       }
     }
     if (this.nameMemo.size < MAX_MEMO) this.nameMemo.set(name, result);

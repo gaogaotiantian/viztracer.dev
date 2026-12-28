@@ -36,7 +36,11 @@ export function createScrubberWorkerHandler(): ScrubberMessageHandler {
         const result = await inspectTrace(req.file, { onProgress, signal: ctl.signal, limit: req.limit });
         post({ id, type: "INSPECT_OK", result });
       } else {
-        const result = await prepareUpload(req.file, req.options, { onProgress, signal: ctl.signal });
+        const result = await prepareUpload(req.file, req.options, {
+          onProgress,
+          signal: ctl.signal,
+          limit: req.limit,
+        });
         post({ id, type: "PREPARE_OK", result });
       }
     } catch (e) {

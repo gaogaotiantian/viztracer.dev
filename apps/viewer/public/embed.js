@@ -2,6 +2,8 @@
 (() => {
   var CACHE_NAME = "cached_traces";
   var PERFETTO_SRC = "/perfetto/#!/viewer";
+  // Perfetto forwards each stream chunk to its trace processor as one RPC message and rejects those over 64 MiB.
+  var CHUNK_BYTES = 32 * 1024 * 1024;
   var meta = document.querySelector('meta[name="vt-app-origin"]');
   var appOrigin = meta ? meta.getAttribute("content") : "";
   var root = document.getElementById("vt-root");
@@ -67,11 +69,23 @@
     });
   }
 
+  function chunkedStream(buffer) {
+    var offset = 0;
+    return new ReadableStream({
+      pull(controller) {
+        if (offset >= buffer.byteLength) return controller.close();
+        // Copy with slice(): posting a view to the frame would clone the whole underlying buffer.
+        controller.enqueue(new Uint8Array(buffer.slice(offset, offset + CHUNK_BYTES)));
+        offset += CHUNK_BYTES;
+      },
+    });
+  }
+
   function open(buffer, title) {
     var ready = used ? clearCache().then(() => waitForPong(mount())) : Promise.resolve();
     return ready.then(() => {
       var perfetto = {
-        stream: new Response(buffer).body,
+        stream: chunkedStream(buffer),
         bytesTotal: buffer.byteLength,
         title: title,
         keepApiOpen: false,

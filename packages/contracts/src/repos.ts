@@ -202,7 +202,7 @@ export interface TraceRepo {
   findById(id: string): Promise<TraceRecord | null>;
   /** Owner's ACTIVE, non-expired trace, else null (missing/foreign/expired/deleted/quarantined all look alike). */
   findOwnedById(ownerId: string, id: string, now: number): Promise<TraceRecord | null>;
-  /** ACTIVE, non-expired `unlisted_link` trace by share token, else null. */
+  /** ACTIVE, non-expired `unlisted_link` trace by share token whose owner is not suspended, else null. */
   findPublicByShareToken(shareToken: string, now: number): Promise<TraceRecord | null>;
   listByOwner(ownerId: string, query: ListTracesQuery, now: number): Promise<ListByOwnerResult>;
   /** Patch metadata; handles share-token mint/clear on visibility change. Null if not an active owned trace. */

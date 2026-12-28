@@ -49,6 +49,24 @@ describe("GET /s/:token", () => {
     expect(res.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
   });
 
+  it("redirects a trailing slash to the same link without ever leaving the app origin", async () => {
+    const open = (path: string) => t.request(path, { redirect: "manual" }, assets);
+    const res = await open("/s/OgTokenActive00000001/?utm=a%2Fb&x=1");
+    expect(res.status).toBe(302);
+    expect(res.headers.get("Location")).toBe("/s/OgTokenActive00000001?utm=a%2Fb&x=1");
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+
+    for (const path of [
+      "/s//evil.example/",
+      "/s///evil.example/",
+      "/s/%2F%2Fevil.example/",
+      "/s/%5Cevil.example/",
+    ]) {
+      const location = (await open(path)).headers.get("Location");
+      if (location) expect(new URL(location, APP_ORIGIN).origin, path).toBe(APP_ORIGIN);
+    }
+  });
+
   it("serves the generic page without trace data for unknown, private and expired tokens", async () => {
     await seedTrace(db(), {
       id: traceId("C", 2),

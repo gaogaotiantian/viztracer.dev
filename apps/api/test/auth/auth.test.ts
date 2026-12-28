@@ -66,6 +66,35 @@ describe("session resolution and /me", () => {
     expect(MeResponseSchema.parse(await bad.json()).user).toBeNull();
   });
 
+  it("renews the cookie when it extends an active session, but never undoes a sign-out", async () => {
+    const id = await seedUser(env.DB);
+    const sessionCookies = (res: Response) =>
+      res.headers.getSetCookie().filter((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`));
+    const headers = { Cookie: await seedSession(id, "tok_renew_1") }; // One day left of 30.
+
+    const [renewed, ...rest] = sessionCookies(await t.request("/api/v1/user-only", { headers }));
+    expect(rest).toEqual([]);
+    expect(renewed?.startsWith(`${headers.Cookie};`)).toBe(true);
+    expect(renewed).toMatch(/Max-Age=2592000/i);
+    for (const attribute of [/; Secure/i, /; HttpOnly/i, /SameSite=Lax/i, /Path=\/(;|$)/]) {
+      expect(renewed).toMatch(attribute);
+    }
+    // Just extended, so the next request has nothing to renew.
+    expect(sessionCookies(await t.request("/api/v1/user-only", { headers }))).toEqual([]);
+
+    const signOut = await t.request("/api/auth/sign-out", {
+      method: "POST",
+      headers: {
+        Cookie: await seedSession(id, "tok_renew_2"),
+        "Content-Type": "application/json",
+        Origin: "https://app.test",
+      },
+      body: "{}",
+    });
+    expect(sessionCookies(signOut)).toHaveLength(1);
+    expect(sessionCookies(signOut)[0]).toMatch(/Max-Age=0/i);
+  });
+
   it("isAdmin only for ids in ADMIN_USER_IDS; suspended and deleting users are blocked", async () => {
     const admin = await seedUser(env.DB, { id: "user_admin" });
     const adminCookie = await seedSession(admin, "tok_admin_1");
@@ -189,6 +218,10 @@ describe("DELETE /api/v1/me", () => {
 
     const res = await t.request("/api/v1/me", { method: "DELETE", headers: { Cookie: cookie } });
     expect(res.status).toBe(204);
+    // Only the clearing cookie: this session was due for renewal, which must not be sent as well.
+    expect(res.headers.getSetCookie().filter((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`))).toEqual([
+      expect.stringMatching(/Max-Age=0/i),
+    ]);
     const setCookie = res.headers.get("Set-Cookie") ?? "";
     expect(setCookie).toContain(`${SESSION_COOKIE_NAME}=;`);
     expect(setCookie).toContain("Max-Age=0");
@@ -259,4 +292,40 @@ it("disables incomplete OAuth providers while configured providers still redirec
   const response = await start("microsoft");
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ url: expect.stringContaining("login.microsoftonline.com") });
+});
+
+it("sends every OAuth failure back to the app instead of Better Auth's own error page", async () => {
+  const t = makeTestApp(mount);
+  const vars = { GITHUB_CLIENT_ID: "id", GITHUB_CLIENT_SECRET: "secret" };
+  const open = (path: string, cookie = "") =>
+    t.request(path, { headers: { Cookie: cookie }, redirect: "manual" }, vars);
+  const expectAppError = (res: Response, pathname: string, error: string) => {
+    expect(res.status).toBe(302);
+    const location = new URL(res.headers.get("Location") ?? "", env.APP_ORIGIN);
+    expect(location.origin + location.pathname).toBe(env.APP_ORIGIN + pathname);
+    expect(location.searchParams.get("error")).toBe(error);
+  };
+
+  // Cancelled at the provider: the state is known, so the user returns to the page they started from.
+  const start = await t.request(
+    "/api/auth/sign-in/social",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: "github", callbackURL: "/settings", errorCallbackURL: "/settings" }),
+    },
+    vars,
+  );
+  const { url } = (await start.json()) as { url: string };
+  const state = new URL(url).searchParams.get("state");
+  const cookie = start.headers
+    .getSetCookie()
+    .map((c) => c.split(";")[0])
+    .join("; ");
+  const cancelled = "/api/auth/callback/github?error=access_denied&error_description=Hello";
+  expectAppError(await open(`${cancelled}&state=${state}`, cookie), "/settings", "access_denied");
+
+  expectAppError(await open(`${cancelled}&state=forged`), "/dashboard", "state_mismatch");
+  expectAppError(await open(cancelled), "/dashboard", "state_not_found");
+  expectAppError(await open("/api/auth/error?error=x&error_description=Hello"), "/dashboard", "x");
 });

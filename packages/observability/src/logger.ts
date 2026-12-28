@@ -10,8 +10,10 @@ const SENSITIVE_KEY =
 
 // Ticket wire format `v1.<kid>.<payload>.<mac>`.
 const TICKET_RE = /\bv1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g;
-// `/s/<token>`, `/dl/<ticket>`, `/t/<ticket>` (but not `/t/tr_<trace id>`, which is a public app route).
-const URL_SECRET_RE = /(\/(?:s|dl|t)\/)(?!tr_[0-9A-Za-z_-]{10,32}(?![0-9A-Za-z_-]))[^/\s?#"'&]+/g;
+// `/s/<token>`, `/api/v1/share/<token>`, `/dl/<ticket>`, `/t/<ticket>` (but not `/t/tr_<trace id>`, which is a
+// public app route).
+const URL_SECRET_RE =
+  /(\/(?:s|api\/v1\/share|dl|t(?!\/tr_[0-9A-Za-z_-]{10,32}(?![0-9A-Za-z_-])))\/)[^/\s?#"'&]+/g;
 const BEARER_RE = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi;
 
 export function redactString(s: string): string {

@@ -10,12 +10,7 @@ import { type ComponentType, useCallback, useEffect, useLayoutEffect, useRef, us
 import { useBlocker, useNavigate } from "react-router";
 import { api as defaultApi, errorMessage } from "../lib/api";
 import { formatBytes } from "../lib/format";
-import {
-  ANONYMIZED_PREFIX,
-  buildPrepareOptions,
-  DEFAULT_PRIVACY_OPTIONS,
-  type PrivacyOptions,
-} from "../lib/prepare";
+import { buildPrepareOptions, DEFAULT_PRIVACY_OPTIONS, type PrivacyOptions } from "../lib/prepare";
 import {
   getScrubberClient,
   type ScrubberClient,
@@ -40,7 +35,7 @@ type Stage =
   | { kind: "idle" }
   | { kind: "working"; label: string; percent: number | null }
   | { kind: "uploading" }
-  | { kind: "done"; result: UploadResponse; anonymizedPrefix: string | null; tokenSaved: boolean }
+  | { kind: "done"; result: UploadResponse; anonymized: boolean; tokenSaved: boolean }
   | {
       kind: "error";
       message: string;
@@ -226,20 +221,20 @@ export function UploadPanel({
           return;
         }
 
-        const prepareOptions = buildPrepareOptions(
-          privacy.mode,
-          privacy.stripSourceCode,
-          privacy.anonymize,
-          inspect.detectedPathPrefix,
-        );
+        const prepareOptions = buildPrepareOptions(privacy.mode, privacy.stripSourceCode, privacy.anonymize);
         setStage({
           kind: "working",
           label: privacy.mode === "scrub" ? "Scrubbing" : "Compressing",
           percent: 0,
         });
-        const preparation = scrubber.prepare(target, prepareOptions, (phase, percent) => {
-          if (!operation.signal.aborted) setStage({ kind: "working", label: PHASE_LABEL[phase], percent });
-        });
+        const preparation = scrubber.prepare(
+          target,
+          prepareOptions,
+          (phase, percent) => {
+            if (!operation.signal.aborted) setStage({ kind: "working", label: PHASE_LABEL[phase], percent });
+          },
+          me.limits.maxRawBytes,
+        );
         cancelRef.current = preparation.cancel;
         const prepared = await preparation.promise;
         if (operation.signal.aborted) return;
@@ -287,7 +282,7 @@ export function UploadPanel({
         setStage({
           kind: "done",
           result,
-          anonymizedPrefix: prepareOptions.scrub ? (prepareOptions.anonymizePathPrefix?.from ?? null) : null,
+          anonymized: prepareOptions.scrub && prepareOptions.anonymizePaths,
           tokenSaved: false,
         });
         if (!isAnonymous) {
@@ -465,10 +460,10 @@ export function UploadPanel({
                   />
                 </>
               )}
-              {stage.anonymizedPrefix && (
+              {stage.anonymized && (
                 <p className="break-words text-sm text-slate-500">
-                  Paths under <code>{stage.anonymizedPrefix}</code> were replaced with{" "}
-                  <code>{ANONYMIZED_PREFIX}</code>
+                  Project, library and home folders in recorded file paths were replaced with short names such
+                  as <code>{"<project>/"}</code>
                 </p>
               )}
               <div className="flex flex-wrap justify-end gap-3 pt-1">

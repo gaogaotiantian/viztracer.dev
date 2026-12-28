@@ -1,5 +1,6 @@
 import {
   type InspectResult,
+  MAX_DECOMPRESSED_BYTES_V1,
   type PrepareOptions,
   type PrepareResult,
   sha256Hex,
@@ -8,6 +9,7 @@ import {
 } from "@vt/contracts";
 import { ScrubberError } from "./errors";
 import { inspectTrace } from "./inspect";
+import { rawLimitError } from "./limit";
 import { JsonScanner } from "./scanner";
 import { makeProgress, openTraceSource, type ProgressFn } from "./source";
 import { TRACE_KNOWN_KEYS, TraceHandler } from "./trace-handler";
@@ -15,6 +17,8 @@ import { TRACE_KNOWN_KEYS, TraceHandler } from "./trace-handler";
 export interface PrepareRuntimeOptions {
   onProgress?: ProgressFn | undefined;
   signal?: AbortSignal | undefined;
+  /** Raw upload limit, checked again on the rewritten trace: a new name can be longer than the folder it replaces. */
+  limit?: number | undefined;
   /** Result of a previous `inspectTrace(file)` of the same file; skips Pass 1. */
   inspect?: InspectResult | undefined;
 }
@@ -37,29 +41,12 @@ export function buildSummary(r: InspectResult): TraceSummaryMeta {
   });
 }
 
-function validateOptions(options: PrepareOptions): void {
-  if (!options.scrub) return;
-  const a = options.anonymizePathPrefix;
-  if (a !== undefined) {
-    if (typeof a.from !== "string" || typeof a.to !== "string" || a.from.length === 0) {
-      throw new ScrubberError(
-        "VALIDATION_ERROR",
-        "anonymizePathPrefix needs a non-empty `from` and a `to` string.",
-      );
-    }
-    if (a.from.length > 4096 || a.to.length > 4096) {
-      throw new ScrubberError("VALIDATION_ERROR", "anonymizePathPrefix is too long.");
-    }
-  }
-}
-
 /** Gate + Pass 2: produce the gzipped upload body, its SHA-256 and summary. */
 export async function prepareUpload(
   file: Blob,
   options: PrepareOptions,
   opts: PrepareRuntimeOptions = {},
 ): Promise<PrepareResult> {
-  validateOptions(options);
   let inspect = opts.inspect;
   if (inspect === undefined || inspect.originalBytes !== file.size) {
     inspect = await inspectTrace(file, { onProgress: opts.onProgress, signal: opts.signal });
@@ -74,7 +61,7 @@ export async function prepareUpload(
     // Pass-through: untouched gzip, or raw JSON that only needs compressing.
     blob = inspect.isGzipped
       ? file.slice(0, file.size, "application/gzip")
-      : await pass2(file, null, null, opts);
+      : await pass2(await withoutBom(file), null, opts);
   } else {
     if (!inspect.scrubSupported) {
       throw new ScrubberError(
@@ -82,17 +69,21 @@ export async function prepareUpload(
         "Scrubbing requires VizTracer 2.0.0 or newer. Upgrade VizTracer and record a new trace.",
       );
     }
-    const anonymize = options.anonymizePathPrefix;
-    const strip = options.stripSourceCode;
-    if (!strip && anonymize === undefined) {
+    const { stripSourceCode, anonymizePaths } = options;
+    if (!stripSourceCode && !anonymizePaths) {
       blob = inspect.isGzipped
         ? file.slice(0, file.size, "application/gzip")
-        : await pass2(file, null, null, opts);
+        : await pass2(await withoutBom(file), null, opts);
     } else {
-      const handler = new TraceHandler({ collect: false, stripSourceCode: strip, anonymize });
-      blob = await pass2(file, handler, anonymize ?? null, opts);
+      const handler = new TraceHandler({
+        collect: false,
+        stripSourceCode,
+        anonymizePaths,
+        projectPath: inspect.detectedPathPrefix,
+      });
+      blob = await pass2(file, handler, opts);
       isScrubbed = true;
-      if (strip) hasSourceCode = false;
+      if (stripSourceCode) hasSourceCode = false;
     }
   }
 
@@ -112,22 +103,25 @@ export async function prepareUpload(
   };
 }
 
+/** Perfetto cannot open JSON that starts with a UTF-8 byte order mark. (The rewriter already leaves it out.) */
+async function withoutBom(file: Blob): Promise<Blob> {
+  const [a, b, c] = new Uint8Array(await file.slice(0, 3).arrayBuffer());
+  return a === 0xef && b === 0xbb && c === 0xbf ? file.slice(3) : file;
+}
+
 /**
  * Stream the trace through the (optional) rewriter into `CompressionStream("gzip")`. Memory stays bounded by the
  * chunk size plus the *compressed* output (kept as Blob parts); the raw trace is never materialised.
  */
-async function pass2(
-  file: Blob,
-  handler: TraceHandler | null,
-  _anonymize: unknown,
-  opts: PrepareRuntimeOptions,
-): Promise<Blob> {
+async function pass2(file: Blob, handler: TraceHandler | null, opts: PrepareRuntimeOptions): Promise<Blob> {
   const src = await openTraceSource(file, { signal: opts.signal });
   const scanner = handler === null ? null : new JsonScanner(handler, true, TRACE_KNOWN_KEYS);
   const tick = makeProgress(opts.onProgress, scanner === null ? "compressing" : "rewriting", src);
   const gz = new CompressionStream("gzip") as unknown as TransformStream<Uint8Array, Uint8Array>;
   const writer = gz.writable.getWriter();
   const parts: Uint8Array[] = [];
+  const limit = Math.min(opts.limit ?? MAX_DECOMPRESSED_BYTES_V1, MAX_DECOMPRESSED_BYTES_V1);
+  let bytesOut = 0;
   const collecting = (async () => {
     const reader = gz.readable.getReader();
     for (;;) {
@@ -142,6 +136,8 @@ async function pass2(
       const chunk = await src.read();
       if (chunk === null) break;
       const out = scanner === null ? chunk : scanner.process(chunk);
+      bytesOut += out.length;
+      if (bytesOut > limit) throw rawLimitError(limit);
       if (out.length > 0) await writer.write(out);
       tick();
     }

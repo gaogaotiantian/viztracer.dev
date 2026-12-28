@@ -52,6 +52,28 @@ describe("activation CAS", () => {
 });
 
 describe("owner operations", () => {
+  it("share links stop while their owner is suspended and work again afterwards", async () => {
+    const uid = await seedUser(db);
+    const trace = await activeOwned(uid);
+    const shared = await repos.traces.updateOwned(uid, trace.id, { visibility: "unlisted_link" }, NOW);
+    const open = async () => (await repos.traces.findPublicByShareToken(shared?.shareToken ?? "", NOW))?.id;
+    expect(await open()).toBe(trace.id);
+    const others = [await seedUser(db), null].map((ownerId, i) => ({
+      ownerId,
+      shareToken: `UnaffectedToken00000${i}`,
+    }));
+    for (const o of others) {
+      await seedTrace(db, { ...o, visibility: "unlisted_link", expiresAt: NOW + 1000 });
+    }
+    await repos.users.setStatus(uid, "suspended", NOW);
+    expect(await open()).toBeUndefined();
+    for (const o of others) {
+      expect(await repos.traces.findPublicByShareToken(o.shareToken, NOW)).toMatchObject(o);
+    }
+    await repos.users.setStatus(uid, "active", NOW);
+    expect(await open()).toBe(trace.id);
+  });
+
   it("find/list/update/rotate, visibility toggles share token, extend never shortens", async () => {
     const uid = await seedUser(db);
     const other = await seedUser(db);
@@ -98,6 +120,7 @@ describe("owner operations", () => {
 
   it("lists with search, tag, visibility filters and keyset pagination", async () => {
     const uid = await seedUser(db);
+    const other = await seedUser(db);
     for (let i = 0; i < 5; i++) {
       await seedTrace(db, {
         ownerId: uid,
@@ -123,6 +146,14 @@ describe("owner operations", () => {
     expect((await repos.traces.listByOwner(uid, q({ q: "100%" }), NOW)).items.map((i) => i.title)).toEqual([
       "needle 100%",
     ]);
+    // D1 rejects LIKE patterns over 50 bytes, but the API accepts 100-character searches.
+    const long = `100%_${"é中".repeat(45)}`;
+    await seedTrace(db, { ownerId: other, title: `Long ${long}`, expiresAt: NOW + 1000 });
+    await seedTrace(db, { ownerId: other, description: `Long ${long}`, expiresAt: NOW + 1000 });
+    await seedTrace(db, { ownerId: other, title: `Long 100xx${long.slice(5)}`, expiresAt: NOW + 1000 });
+    expect((await repos.traces.listByOwner(other, q({ q: `lONG ${long}` }), NOW)).items).toHaveLength(2);
+    // Only ASCII letters ignore case.
+    expect((await repos.traces.listByOwner(other, q({ q: "É中" }), NOW)).items).toHaveLength(0);
     expect((await repos.traces.listByOwner(uid, q({ tag: "odd" }), NOW)).items).toHaveLength(2);
     expect((await repos.traces.listByOwner(uid, q({ visibility: "unlisted_link" }), NOW)).items).toHaveLength(
       1,

@@ -188,12 +188,14 @@ interface ParsedVersion {
   /** true when a pre-release / dev suffix is present (sorts BEFORE the same numeric release). */
   pre: boolean;
   preText: string;
+  /** Post-release number (sorts AFTER the same numeric release); -1 when there is none. */
+  post: number;
 }
 
 function parseVersion(v: string): ParsedVersion | null {
-  // major[.minor[.patch]] then an optional suffix: "-rc.1", "rc1", "a1", ".dev3", "+local" (build metadata ignored).
+  // major[.minor[.patch]] then an optional suffix: "-rc.1", "rc1", "a1", ".dev3", ".post1", "+local" (build metadata ignored).
   const m =
-    /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?([-._]?(?:a|b|c|rc|alpha|beta|pre|preview|dev)[0-9a-zA-Z.-]*)?(\+[0-9A-Za-z.-]+)?$/i.exec(
+    /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?([-._]?(?:a|b|c|rc|alpha|beta|pre|preview|dev)[0-9a-zA-Z.-]*|[-._]?post(\d*)(?:\.dev\d+)?)?(\+[0-9A-Za-z.-]+)?$/i.exec(
       v.trim(),
     );
   if (!m) return null;
@@ -202,15 +204,17 @@ function parseVersion(v: string): ParsedVersion | null {
     Number.parseInt(m[2] ?? "0", 10),
     Number.parseInt(m[3] ?? "0", 10),
   ];
-  const suffix = m[4] ?? "";
-  return { nums, pre: suffix !== "", preText: suffix.toLowerCase() };
+  const post = m[5] === undefined ? -1 : Number(m[5]);
+  const suffix = post < 0 ? (m[4] ?? "") : "";
+  return { nums, pre: suffix !== "", preText: suffix.toLowerCase(), post };
 }
 
 /**
  * Compare two VizTracer/PEP 440-ish/semver version strings; returns -1, 0 or 1. Throws `RangeError` if unparsable.
  * Behavior: numeric `major.minor.patch` (missing parts = 0) compared first; a pre-release/dev suffix
  * (`2.0.0rc1`, `2.0.0-beta.2`, `2.0.0.dev5`) sorts BEFORE the same numeric release; two pre-releases of the same
- * numeric version compare lexically on the suffix; `+build` metadata is ignored.
+ * numeric version compare lexically on the suffix; a post-release (`2.0.0.post1`) sorts AFTER the numeric release;
+ * the `.dev` part of a post-release and `+build` metadata are ignored.
  */
 export function compareSemver(a: string, b: string): -1 | 0 | 1 {
   const pa = parseVersion(a);
@@ -222,6 +226,7 @@ export function compareSemver(a: string, b: string): -1 | 0 | 1 {
     if (x !== y) return x < y ? -1 : 1;
   }
   if (pa.pre !== pb.pre) return pa.pre ? -1 : 1;
+  if (pa.post !== pb.post) return pa.post < pb.post ? -1 : 1;
   if (pa.preText === pb.preText) return 0;
   return pa.preText < pb.preText ? -1 : 1;
 }

@@ -124,18 +124,18 @@ function button(name: string) {
   );
 }
 
-it("builds scrub options from privacy choices and the detected path prefix", () => {
-  expect(buildPrepareOptions("scrub", true, true, "/home/alice/proj/")).toEqual({
+it("builds scrub options from privacy choices", () => {
+  expect(buildPrepareOptions("scrub", true, true)).toEqual({
     scrub: true,
     stripSourceCode: true,
-    anonymizePathPrefix: { from: "/home/alice/proj/", to: "<project>/" },
+    anonymizePaths: true,
   });
-  expect(buildPrepareOptions("scrub", false, true, null)).toEqual({ scrub: true, stripSourceCode: false });
-  expect(buildPrepareOptions("scrub", false, false, "/tmp/")).toEqual({
+  expect(buildPrepareOptions("scrub", false, false)).toEqual({
     scrub: true,
     stripSourceCode: false,
+    anonymizePaths: false,
   });
-  expect(buildPrepareOptions("unmodified", true, true, "/tmp/")).toEqual({ scrub: false });
+  expect(buildPrepareOptions("unmodified", true, true)).toEqual({ scrub: false });
 });
 
 it("blocks unsupported anonymous traces before preparation or upload", async () => {
@@ -261,10 +261,9 @@ it("overrides private settings for anonymous uploads and preserves the share lin
   expect((view.byTestId("share-url") as HTMLInputElement).value).toBe(result.shareUrl);
   expect((view.byTestId("delete-token") as HTMLInputElement).value).toBe("delete-once");
   expect(upload.mock.calls[0]?.[0].meta).toMatchObject({ title: "example", description: "", tags: [] });
-  expect(scrubber.prepare.mock.calls[0]?.[1]).toEqual(
-    buildPrepareOptions("scrub", true, true, "/home/alice/proj/"),
-  );
-  expect(view.container.textContent).toContain("were replaced with <project>/");
+  expect(scrubber.prepare.mock.calls[0]?.[1]).toEqual(buildPrepareOptions("scrub", true, true));
+  expect(scrubber.prepare.mock.calls[0]?.[3]).toBe(anonMe.limits.maxRawBytes);
+  expect(view.container.textContent).toContain("were replaced with short names such as <project>/");
 });
 
 it("automatically sends a signed-in upload to its private viewer", async () => {

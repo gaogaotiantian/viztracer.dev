@@ -234,6 +234,72 @@ describe("quarantine / restore / takedown / dismiss / suspend", () => {
     expect((await audit("unsuspend_user", OWNER)).length).toBe(1);
   });
 
+  it("takedown still blocks the hash and suspends the owner after the owner deleted the trace", async () => {
+    const owner = await seedUser(db(), { id: "user_deleter_d" });
+    const sha256 = "cd".repeat(32);
+    const id = await seedTrace(db(), { id: traceId(P, 11), ownerId: owner, sha256 });
+    await put(`traces/${id}.json.gz`);
+    await repos.moderation.createReportIfUnderHourlyCap({
+      traceId: id,
+      reporterIpHash: "h11",
+      reason: "malware",
+      details: "",
+      utcHour: utcHour(t.clock()),
+      maxPerHour: 5,
+      now: t.clock(),
+    });
+    expect((await t.request(`/api/v1/traces/${id}`, as(owner, { method: "DELETE" }))).status).toBe(204);
+
+    const res = await post(`/api/v1/admin/takedown/${id}`, { reason: "malware", suspendOwner: true });
+    expect(res.status).toBe(200);
+    expect(await repos.moderation.isHashBlocked(sha256)).toBe(true);
+    const reps = await rows<{ status: string }>("SELECT status FROM abuse_reports WHERE trace_id = ?", id);
+    expect(reps.map((r) => r.status)).toEqual(["taken_down"]);
+    expect((await audit("takedown", id)).length).toBe(1);
+    expect((await audit("suspend_user", owner)).length).toBe(1);
+    const [prof] = await rows("SELECT status FROM user_profiles WHERE user_id = ?", owner);
+    expect(prof).toEqual({ status: "suspended" });
+
+    // Repeating it is safe, and does not claim the already suspended owner was suspended again.
+    expect(
+      (await post(`/api/v1/admin/takedown/${id}`, { reason: "malware", suspendOwner: true })).status,
+    ).toBe(200);
+    expect((await audit("suspend_user", owner)).length).toBe(1);
+
+    expect((await post(`/api/v1/admin/takedown/${traceId(P, 99)}`, { reason: "x" })).status).toBe(404);
+  });
+
+  it("takedown refuses to suspend the calling admin before deleting anything", async () => {
+    const id = await seedTrace(db(), { id: traceId(P, 12), ownerId: ADMIN_ID, sha256: "ef".repeat(32) });
+    await put(`traces/${id}.json.gz`);
+    const res = await post(`/api/v1/admin/takedown/${id}`, { reason: "oops", suspendOwner: true });
+    expect(res.status).toBe(400);
+    expect(await exists(`traces/${id}.json.gz`)).toBe(true);
+    expect((await repos.traces.findById(id))?.state).toBe("active");
+    expect(await repos.moderation.isHashBlocked("ef".repeat(32))).toBe(false);
+    // Taking down the admin's own trace without the suspension is still allowed.
+    expect((await post(`/api/v1/admin/takedown/${id}`, { reason: "mine" })).status).toBe(200);
+  });
+
+  it("repeating a suspend or unsuspend succeeds without a second audit entry", async () => {
+    const user = await seedUser(db(), { id: "user_repeat_d" });
+    const setSuspended = (id: string, suspended: boolean) =>
+      post(`/api/v1/admin/users/${id}/suspend`, { suspended, reason: "r" });
+    for (const [suspended, action] of [
+      [true, "suspend_user"],
+      [false, "unsuspend_user"],
+    ] as const) {
+      expect((await setSuspended(user, suspended)).status).toBe(200);
+      expect((await setSuspended(user, suspended)).status).toBe(200);
+      expect((await audit(action, user)).length).toBe(1);
+    }
+    const deleting = await seedUser(db(), { id: "user_deleting_d", status: "deleting" });
+    for (const suspended of [true, false]) {
+      expect((await setSuspended(deleting, suspended)).status).toBe(404);
+      expect((await setSuspended("user_missing", suspended)).status).toBe(404);
+    }
+  });
+
   it("takedown of a quarantined trace resolves its quarantined reports to taken_down", async () => {
     const id = await seedTrace(db(), { id: traceId(P, 9), ownerId: OWNER });
     await put(`traces/${id}.json.gz`);
