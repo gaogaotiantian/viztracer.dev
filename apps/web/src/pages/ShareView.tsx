@@ -11,7 +11,7 @@ import { ViewerToolbar } from "../components/ViewerToolbar";
 import { WasmWarningBanner } from "../components/WasmWarningBanner";
 import { VIZTRACER_URL } from "../config";
 import { api, errorCodeOf, errorMessage } from "../lib/api";
-import { formatBytes, formatCountdown } from "../lib/format";
+import { formatBytes, formatExpiry } from "../lib/format";
 import { usePageTitle } from "../lib/usePageTitle";
 
 export function ShareViewPage() {
@@ -66,7 +66,7 @@ export function ShareViewPage() {
       <ViewerToolbar
         title={t.title}
         titleTestId="trace-title"
-        meta={`${formatBytes(t.compressedBytes)} · expires ${formatCountdown(t.expiresAt)}`}
+        meta={`${formatBytes(t.compressedBytes)} · ${formatExpiry(t.expiresAt)}`}
       >
         <ActionButton
           label="Reload"

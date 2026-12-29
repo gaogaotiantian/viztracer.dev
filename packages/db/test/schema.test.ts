@@ -1,6 +1,6 @@
 import { seedTrace, seedUser } from "@vt/test-fixtures";
 import { describe, expect, it } from "vitest";
-import { db } from "./helpers";
+import { DAY, db, repos } from "./helpers";
 
 describe("migrated schema matches PLAN §13.1", () => {
   it("has every table and the partial indexes with their WHERE clauses", async () => {
@@ -19,6 +19,7 @@ describe("migrated schema matches PLAN §13.1", () => {
         "blocked_hashes",
         "daily_upload_counters",
         "device_codes",
+        "entitlements",
         "hourly_report_counters",
         "moderation_audit_log",
         "sessions",
@@ -53,13 +54,29 @@ describe("migrated schema matches PLAN §13.1", () => {
     expect(idx.accounts_provider_id_account_id_unique).toMatch(/UNIQUE/);
   });
 
-  it("enforces CHECK constraints and FKs", async () => {
+  it("keeps numeric CHECKs and FKs, and has no enum CHECK or in-table UNIQUE to rebuild later", async () => {
     const uid = await seedUser(db);
-    await expect(db.prepare("UPDATE traces SET state = 'bogus' WHERE 1 = 0").run()).resolves.toBeDefined(); // no rows → no check
     const id = await seedTrace(db, { ownerId: uid });
-    await expect(
-      db.prepare("UPDATE traces SET state = 'bogus' WHERE id = ?1").bind(id).run(),
-    ).rejects.toThrow(/CHECK/i);
+    // Name columns are plain TEXT (PLAN §13.1): a tier or state added later needs no table rebuild …
+    await db.prepare("UPDATE user_profiles SET tier = 'some_future_tier' WHERE user_id = ?1").bind(uid).run();
+    expect((await repos.users.getProfileWithUsage(uid, { utcDay: DAY, isAdmin: false }))?.user.tier).toBe(
+      "free",
+    );
+    // … and a row this build cannot interpret is never served.
+    await db.prepare("UPDATE traces SET state = 'some_future_state' WHERE id = ?1").bind(id).run();
+    await expect(repos.traces.findById(id)).rejects.toThrow(/does not know/);
+    await db.prepare("UPDATE traces SET state = 'active' WHERE id = ?1").bind(id).run();
+    const tables = (
+      await db
+        .prepare(
+          "SELECT sql FROM sqlite_master WHERE type = 'table' AND sql IS NOT NULL AND name != 'd1_migrations'",
+        )
+        .all<{ sql: string }>()
+    ).results.map((r) => r.sql);
+    for (const sql of tables) {
+      expect(sql).not.toMatch(/\bIN\s*\(/i);
+      expect(sql).not.toMatch(/\bUNIQUE\b/i);
+    }
     await expect(
       db.prepare("UPDATE traces SET compressed_bytes = 0 WHERE id = ?1").bind(id).run(),
     ).rejects.toThrow(/CHECK/i);

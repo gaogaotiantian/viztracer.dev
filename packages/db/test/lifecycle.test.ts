@@ -98,20 +98,24 @@ describe("owner operations", () => {
     expect(rotated?.shareToken).not.toBe(shared?.shareToken);
     expect(await repos.traces.findPublicByShareToken(shared?.shareToken ?? "", NOW)).toBeNull(); // old link dead
 
-    const extended = await repos.traces.updateOwned(
-      uid,
-      t1.id,
-      { extendExpiryTo: t1.expiresAt - 1000 },
-      NOW + 3,
+    // Extension: to now + the owner's retention, never shortening; the tier and its quota are read in the statement.
+    const retention = 30 * 86_400_000;
+    const keptUntil = Math.max(t1.expiresAt, NOW + 3 + retention);
+    expect(await repos.traces.extendExpiryOwned(uid, t1.id, { title: "Kept" }, NOW + 3)).toMatchObject({
+      title: "Kept",
+      expiresAt: keptUntil,
+    });
+    // Over the Free storage quota: refused as a whole, so the title in the same call is not applied either.
+    const big = await seedTrace(db, { ownerId: uid, compressedBytes: 600 * 1024 * 1024 });
+    expect(await repos.traces.extendExpiryOwned(uid, t1.id, { title: "Lost" }, NOW + 4 + retention / 2)).toBe(
+      "quota_exceeded",
     );
-    expect(extended?.expiresAt).toBe(t1.expiresAt);
-    const longer = await repos.traces.updateOwned(
-      uid,
-      t1.id,
-      { extendExpiryTo: t1.expiresAt + 1000 },
-      NOW + 4,
-    );
-    expect(longer?.expiresAt).toBe(t1.expiresAt + 1000);
+    expect(await repos.traces.findById(t1.id)).toMatchObject({
+      title: "Kept",
+      expiresAt: keptUntil,
+    });
+    await db.prepare("DELETE FROM traces WHERE id = ?1").bind(big).run();
+    expect(await repos.traces.extendExpiryOwned(other, t1.id, {}, NOW)).toBeNull();
 
     const priv = await repos.traces.updateOwned(uid, t1.id, { visibility: "private" }, NOW + 5);
     expect(priv?.shareToken).toBeNull();
@@ -216,9 +220,10 @@ describe("quarantine & restore (PLAN §13.2B)", () => {
     expect(
       await repos.traces.quarantineTrace({ id, newR2Key: "quarantine/x", reason: "r", now: NOW }),
     ).toEqual({ ok: false, reason: "not_active" });
-    expect(
-      await repos.traces.restoreQuarantinedTrace({ id, newR2Key: "traces/x", now: NOW, expiresAt: NOW + 1 }),
-    ).toEqual({ ok: false, reason: "no_owner" });
+    expect(await repos.traces.restoreQuarantinedTrace({ id, newR2Key: "traces/x", now: NOW })).toEqual({
+      ok: false,
+      reason: "no_owner",
+    });
   });
 
   it("owned: quota released on quarantine, restored private with quota back; takedown deletes quarantined", async () => {
@@ -233,13 +238,12 @@ describe("quarantine & restore (PLAN §13.2B)", () => {
       id: t.id,
       newR2Key: t.r2Key,
       now: NOW + 1,
-      expiresAt: NOW + 99,
     });
     expect(restored.ok && restored.trace).toMatchObject({
       state: "active",
       visibility: "private",
       shareToken: null,
-      expiresAt: NOW + 99,
+      expiresAt: NOW + 1 + 30 * 86_400_000, // decided in SQL from the owner's tier (Free retention)
       quarantinedAt: null,
     });
     expect(await usage(uid)).toMatchObject({ usedBytes: 2000, traceCount: 1 });
@@ -280,7 +284,6 @@ describe("quarantine & restore (PLAN §13.2B)", () => {
           id: t.id,
           newR2Key: "traces/new",
           now: NOW,
-          expiresAt: NOW + 1,
         }),
       ).toEqual({ ok: false, reason: "not_quarantined" });
       expect(await repos.traces.findById(t.id)).toMatchObject({ state: "quarantined", r2Key: t.r2Key });
@@ -298,7 +301,6 @@ describe("quarantine & restore (PLAN §13.2B)", () => {
         id: t.id,
         newR2Key: t.r2Key,
         now: NOW,
-        expiresAt: NOW + 1,
       }),
     ).toEqual({ ok: false, reason: "owner_unavailable" });
     expect(

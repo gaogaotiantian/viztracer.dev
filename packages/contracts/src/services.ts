@@ -37,6 +37,8 @@ export interface GuardrailStatus {
   /** Current global usage the decision was based on. */
   storageBytes: number;
   dailyUploads: number;
+  /** Storage owned by paid (Pro) accounts; reported, never counted against the thresholds. */
+  paidStorageBytes: number;
 }
 
 /**
@@ -46,7 +48,11 @@ export interface GuardrailStatus {
  * Only uploads are ever blocked; reads, downloads and deletes stay online.
  */
 export interface GuardrailService {
-  isUploadBlocked(): Promise<boolean>;
+  /**
+   * `paid`: the uploader is on a paid tier. The thresholds protect against unpaid usage, so a paid upload is blocked
+   * only by `force_on` (PLAN §14.7).
+   */
+  isUploadBlocked(opts?: { paid?: boolean }): Promise<boolean>;
   getStatus(): Promise<GuardrailStatus>;
   /** Persist new mode/thresholds (does NOT write the audit log; the admin route does). Returns the new status. */
   update(input: GuardrailUpdateRequest): Promise<GuardrailStatus>;

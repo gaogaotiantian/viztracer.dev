@@ -55,11 +55,13 @@ export function stubGuardrail(blocked = false): GuardrailService & { blocked: bo
     maxDailyUploads: 2000,
     storageBytes: 0,
     dailyUploads: 0,
+    paidStorageBytes: 0,
   });
   const g = {
     blocked,
-    async isUploadBlocked() {
-      return g.blocked;
+    // `blocked` stands for tripped thresholds, which never apply to a paid upload.
+    async isUploadBlocked(opts: { paid?: boolean } = {}) {
+      return g.blocked && !opts.paid;
     },
     async getStatus() {
       return status();

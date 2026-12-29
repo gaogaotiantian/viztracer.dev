@@ -1,28 +1,42 @@
 import {
   type AdminActionResponse,
+  type AdminEntitlementsResponse,
   type AdminOverviewResponse,
   type AdminReportsResponse,
   ApiError,
   DAY_MS,
   DismissReportRequestSchema,
+  EntitlementIdSchema,
+  GrantEntitlementRequestSchema,
   GuardrailUpdateRequestSchema,
   type GuardrailUpdateResponse,
   ListReportsQuerySchema,
   QuarantineRequestSchema,
+  RevokeEntitlementRequestSchema,
   r2KeyFor,
   SuspendUserRequestSchema,
   SYSTEM_CONFIG_KEYS,
   TakedownRequestSchema,
-  TIER_LIMITS,
   TraceIdSchema,
   type TraceRecord,
   type TraceRepo,
+  toEntitlementView,
   utcDay,
 } from "@vt/contracts";
 import { queryAnalytics30d } from "@vt/observability";
 import { Hono } from "hono";
+import { z } from "zod";
 import { limit } from "../middleware/rateLimit";
-import { type CoreEnv, parseJsonBody, parseOr404, parseQuery, requireAdminId } from "./core-util";
+import {
+  type CoreContext,
+  type CoreEnv,
+  parseJsonBody,
+  parseOr404,
+  parseQuery,
+  requireAdminId,
+} from "./core-util";
+
+const UserIdParamSchema = z.string().min(1).max(128);
 
 const GIB = 1024 ** 3;
 const OK: AdminActionResponse = { ok: true };
@@ -158,12 +172,7 @@ export function createAdminRoutes(): Hono<CoreEnv> {
       throw new ApiError("NOT_FOUND", "Quarantined blob is missing from storage");
     }
     const t = now();
-    const res = await traces.restoreQuarantinedTrace({
-      id,
-      newR2Key: target,
-      now: t,
-      expiresAt: t + TIER_LIMITS.free.retentionDays * DAY_MS,
-    });
+    const res = await traces.restoreQuarantinedTrace({ id, newR2Key: target, now: t });
     if (!res.ok) {
       await deleteIfUnreferenced(c.env.TRACE_BUCKET, traces, id, target).catch(() => undefined);
       throw new ApiError(
@@ -191,6 +200,48 @@ export function createAdminRoutes(): Hono<CoreEnv> {
       now: now(),
     });
     return c.json(OK);
+  });
+
+  // ---- Manual Pro grants (PLAN §14.7). The grant / revoke and its audit row are one batch in the repository. ----
+  const entitlementsOf = async (c: CoreContext, userId: string): Promise<AdminEntitlementsResponse> => {
+    const { entitlements } = c.var.services;
+    const tier = await entitlements.getTier(userId);
+    if (!tier) throw new ApiError("NOT_FOUND", "User not found");
+    return { tier, items: (await entitlements.listByUser(userId)).map(toEntitlementView) };
+  };
+
+  app.get("/api/v1/admin/users/:userId/entitlements", async (c) => {
+    requireAdminId(c);
+    return c.json(await entitlementsOf(c, parseOr404(UserIdParamSchema, c.req.param("userId"))));
+  });
+
+  app.post("/api/v1/admin/users/:userId/entitlements", async (c) => {
+    const adminId = requireAdminId(c);
+    const userId = parseOr404(UserIdParamSchema, c.req.param("userId"));
+    const input = await parseJsonBody(c, GrantEntitlementRequestSchema);
+    const { entitlements, now } = c.var.services;
+    const t = now();
+    const granted = await entitlements.grantManual({
+      userId,
+      tier: input.tier,
+      expiresAt: input.days === undefined ? null : t + input.days * DAY_MS,
+      adminId,
+      reason: input.reason,
+      now: t,
+    });
+    if (!granted) throw new ApiError("NOT_FOUND", "User not found");
+    return c.json(await entitlementsOf(c, userId));
+  });
+
+  // Only `manual` grants can be revoked here; a Sponsors grant follows GitHub.
+  app.post("/api/v1/admin/entitlements/:id/revoke", async (c) => {
+    const adminId = requireAdminId(c);
+    const id = parseOr404(EntitlementIdSchema, c.req.param("id"));
+    const input = await parseJsonBody(c, RevokeEntitlementRequestSchema);
+    const { entitlements, now } = c.var.services;
+    const revoked = await entitlements.revokeManual({ id, adminId, reason: input.reason, now: now() });
+    if (!revoked) throw new ApiError("NOT_FOUND", "No active manual grant with this id");
+    return c.json(await entitlementsOf(c, revoked.userId));
   });
 
   app.post("/api/v1/admin/takedown/:traceId", async (c) => {

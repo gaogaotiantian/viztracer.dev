@@ -77,7 +77,7 @@ test("admin takedown dialog requires a reason and submits the owner choice", asy
       json: {
         users: { total: 1, new24h: 0, new7d: 0, new30d: 0 },
         traces: { active: 1, pending: 0, quarantined: 0, pendingPurge: 0 },
-        storage: { totalBytes: 100, anonBytes: 0, registeredBytes: 100, maxBytes: 1000 },
+        storage: { totalBytes: 100, anonBytes: 0, registeredBytes: 100, proBytes: 0, maxBytes: 1000 },
         guardrail: { mode: "auto", tripped: false, maxStorageGb: 1, maxDailyUploads: 10 },
         topUsers: [],
         analytics30d: null,

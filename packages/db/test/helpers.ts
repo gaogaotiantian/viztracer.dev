@@ -44,6 +44,7 @@ export function registeredInput(
     now: NOW,
     limits: TIER_LIMITS.free,
     ownerId,
+    expectedTier: "free",
     ...over,
   };
 }

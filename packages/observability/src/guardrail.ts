@@ -55,7 +55,7 @@ function parseStored(value: unknown): StoredConfig {
 
 /**
  * Upload Cost Guardrail (PLAN §6). `system_config['guardrail']` = `{ mode, maxStorageGb?, maxDailyUploads? }` overrides
- * the env defaults. `auto` trips when global storage >= maxStorageGb GiB or today's uploads >= maxDailyUploads;
+ * the env defaults. `auto` trips when unpaid storage >= maxStorageGb GiB or today's unpaid uploads >= maxDailyUploads;
  * `force_on` / `force_off` override. This is a pre-check, not an atomic limit; incoming and concurrent uploads can
  * overshoot it. Usage is only queried in `auto` mode (or for `getStatus`).
  */
@@ -85,14 +85,16 @@ export function createGuardrailService(deps: GuardrailDeps): GuardrailService {
       maxDailyUploads: cfg.maxDailyUploads,
       storageBytes: usage.storageBytes,
       dailyUploads: usage.dailyUploads,
+      paidStorageBytes: usage.paidStorageBytes,
     };
   }
 
   return {
-    async isUploadBlocked() {
+    async isUploadBlocked(opts = {}) {
       const cfg = await load();
       if (cfg.mode === "force_on") return true;
-      if (cfg.mode === "force_off") return false;
+      // The thresholds count unpaid usage only, so they never block a paid upload (PLAN §14.7).
+      if (cfg.mode === "force_off" || opts.paid) return false;
       return (await status(cfg)).tripped;
     },
     async getStatus() {

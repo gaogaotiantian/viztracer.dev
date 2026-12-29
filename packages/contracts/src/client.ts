@@ -4,6 +4,8 @@ import { apiPaths, encodeUploadMeta, HEADERS, UPLOAD_CONTENT_TYPE } from "./http
 import {
   type AdminActionResponse,
   AdminActionResponseSchema,
+  type AdminEntitlementsResponse,
+  AdminEntitlementsResponseSchema,
   type AdminOverviewResponse,
   AdminOverviewResponseSchema,
   type AdminReportsResponse,
@@ -20,6 +22,7 @@ import {
   type DismissReportRequestInput,
   type GetTraceResponse,
   GetTraceResponseSchema,
+  type GrantEntitlementRequest,
   type GuardrailUpdateRequest,
   type GuardrailUpdateResponse,
   GuardrailUpdateResponseSchema,
@@ -37,6 +40,9 @@ import {
   type PublicShareResponse,
   PublicShareResponseSchema,
   type QuarantineRequest,
+  type RefreshEntitlementsResponse,
+  RefreshEntitlementsResponseSchema,
+  type RevokeEntitlementRequest,
   type RotateShareResponse,
   RotateShareResponseSchema,
   type SuspendUserRequest,
@@ -97,6 +103,8 @@ export interface ApiClient {
   me(): Promise<MeResponse>;
   /** `userId` is the account the page shows; refused (403, `details.reason: "account_mismatch"`) if the session is another's. */
   deleteMe(userId: string): Promise<void>;
+  /** Re-check the GitHub Sponsors status now (browser session only). */
+  refreshEntitlements(): Promise<RefreshEntitlementsResponse>;
   /** Personal Access Tokens: browser session only (a token can never manage tokens). */
   /** `userId` is the account the page shows; the server refuses (403, `details.reason: "account_mismatch"`) if the session is another account's. */
   listTokens(userId: string): Promise<ListApiTokensResponse>;
@@ -125,6 +133,9 @@ export interface ApiClient {
     dismissReport(id: string, body?: DismissReportRequestInput): Promise<AdminActionResponse>;
     suspendUser(userId: string, body: SuspendUserRequest): Promise<AdminActionResponse>;
     updateGuardrail(body: GuardrailUpdateRequest): Promise<GuardrailUpdateResponse>;
+    listEntitlements(userId: string): Promise<AdminEntitlementsResponse>;
+    grantEntitlement(userId: string, body: GrantEntitlementRequest): Promise<AdminEntitlementsResponse>;
+    revokeEntitlement(id: string, body: RevokeEntitlementRequest): Promise<AdminEntitlementsResponse>;
   };
 }
 
@@ -207,6 +218,8 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
   return {
     me: () => json(MeResponseSchema, "GET", apiPaths.me()),
     deleteMe: (userId) => empty("DELETE", `${apiPaths.me()}?userId=${encodeURIComponent(userId)}`),
+    refreshEntitlements: () =>
+      json(RefreshEntitlementsResponseSchema, "POST", apiPaths.meEntitlementsRefresh(), {}),
     listTokens: (userId) =>
       json(ListApiTokensResponseSchema, "GET", `${apiPaths.tokens()}?userId=${encodeURIComponent(userId)}`),
     createToken: (body) => json(CreateApiTokenResponseSchema, "POST", apiPaths.tokens(), body),
@@ -270,6 +283,12 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
       dismissReport: (id, body) => admin("POST", apiPaths.adminDismiss(id), body),
       suspendUser: (id, body) => admin("POST", apiPaths.adminSuspend(id), body),
       updateGuardrail: (body) => json(GuardrailUpdateResponseSchema, "POST", apiPaths.adminGuardrail(), body),
+      listEntitlements: (userId) =>
+        json(AdminEntitlementsResponseSchema, "GET", apiPaths.adminUserEntitlements(userId)),
+      grantEntitlement: (userId, body) =>
+        json(AdminEntitlementsResponseSchema, "POST", apiPaths.adminUserEntitlements(userId), body),
+      revokeEntitlement: (id, body) =>
+        json(AdminEntitlementsResponseSchema, "POST", apiPaths.adminEntitlementRevoke(id), body),
     },
   };
 }

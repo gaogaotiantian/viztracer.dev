@@ -9,7 +9,7 @@ import { ViewerIframe } from "../components/ViewerIframe";
 import { ViewerToolbar } from "../components/ViewerToolbar";
 import { WasmWarningBanner } from "../components/WasmWarningBanner";
 import { api, errorMessage } from "../lib/api";
-import { formatBytes, formatCountdown } from "../lib/format";
+import { formatBytes, formatExpiry } from "../lib/format";
 import { useSession } from "../lib/session";
 import { usePageTitle } from "../lib/usePageTitle";
 
@@ -65,7 +65,7 @@ export function TraceViewPage() {
       <ViewerToolbar
         title={trace.title}
         titleTestId="trace-title"
-        meta={`${formatBytes(trace.compressedBytes)} · ${trace.visibility === "private" ? "private" : "link-shared"} · expires ${formatCountdown(trace.expiresAt)}`}
+        meta={`${formatBytes(trace.compressedBytes)} · ${trace.visibility === "private" ? "private" : "link-shared"} · ${formatExpiry(trace.expiresAt)}`}
       >
         <ActionButton
           label="Reload"

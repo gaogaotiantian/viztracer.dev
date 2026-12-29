@@ -1,4 +1,9 @@
-import type { AbuseReportView, AdminOverviewResponse, GuardrailUpdateRequest } from "@vt/contracts";
+import type {
+  AbuseReportView,
+  AdminEntitlementsResponse,
+  AdminOverviewResponse,
+  GuardrailUpdateRequest,
+} from "@vt/contracts";
 import { useCallback, useEffect, useState } from "react";
 import {
   Badge,
@@ -87,8 +92,9 @@ export function AdminPage() {
     );
   }
   const o = overview;
-  const storagePct =
-    o.storage.maxBytes > 0 ? Math.min(100, (o.storage.totalBytes / o.storage.maxBytes) * 100) : 0;
+  // The guardrail counts unpaid storage only; Pro storage is quota-capped and paid for.
+  const unpaidBytes = o.storage.totalBytes - o.storage.proBytes;
+  const storagePct = o.storage.maxBytes > 0 ? Math.min(100, (unpaidBytes / o.storage.maxBytes) * 100) : 0;
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6">
@@ -109,8 +115,9 @@ export function AdminPage() {
       <section className={`${CARD} ${CARD_PAD} space-y-3`}>
         <SectionTitle>Storage vs Upload Cost Guardrail</SectionTitle>
         <div className="text-sm">
-          {formatBytes(o.storage.totalBytes)} of {formatBytes(o.storage.maxBytes)} (anon{" "}
-          {formatBytes(o.storage.anonBytes)}, registered {formatBytes(o.storage.registeredBytes)}) ·{" "}
+          {formatBytes(unpaidBytes)} of {formatBytes(o.storage.maxBytes)} unpaid (anon{" "}
+          {formatBytes(o.storage.anonBytes)}, registered {formatBytes(o.storage.registeredBytes)}) · Pro{" "}
+          {formatBytes(o.storage.proBytes)} not counted ·{" "}
           {o.guardrail.tripped ? (
             <Badge tone="bad">uploads paused</Badge>
           ) : (
@@ -128,6 +135,8 @@ export function AdminPage() {
           onSave={(body) => act("Guardrail update", () => api.admin.updateGuardrail(body))}
         />
       </section>
+
+      <ProGrants onError={setError} />
 
       <section className={`${CARD} ${CARD_PAD} space-y-3`}>
         <SectionTitle>Top storage users</SectionTitle>
@@ -387,6 +396,112 @@ export function AdminPage() {
         </pre>
       </section>
     </div>
+  );
+}
+
+/** Look up a user's Pro grants, grant Pro by hand, and revoke a manual grant (PLAN §14.7). */
+function ProGrants({ onError }: { onError(message: string | null): void }) {
+  const [userId, setUserId] = useState("");
+  const [days, setDays] = useState("");
+  const [reason, setReason] = useState("");
+  const [shown, setShown] = useState<{ userId: string; data: AdminEntitlementsResponse } | null>(null);
+
+  async function run(target: string, fn: () => Promise<AdminEntitlementsResponse>) {
+    onError(null);
+    try {
+      setShown({ userId: target, data: await fn() });
+    } catch (e) {
+      onError(errorMessage(e));
+    }
+  }
+  const target = userId.trim();
+  return (
+    <section className={`${CARD} ${CARD_PAD} space-y-3`}>
+      <SectionTitle>Pro grants</SectionTitle>
+      <form
+        className="flex flex-wrap items-end gap-2 text-sm"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (target) void run(target, () => api.admin.listEntitlements(target));
+        }}
+      >
+        <input
+          value={userId}
+          onChange={(e) => setUserId(e.currentTarget.value)}
+          className={`min-w-56 flex-1 ${FIELD_SM}`}
+          placeholder="User ID"
+          aria-label="User ID"
+        />
+        <Button type="submit" variant="secondary" size="sm" disabled={!target}>
+          Look up
+        </Button>
+        <input
+          value={days}
+          onChange={(e) => setDays(e.currentTarget.value)}
+          className={`w-24 ${FIELD_SM}`}
+          inputMode="numeric"
+          placeholder="Days"
+          aria-label="Days (empty: until revoked)"
+        />
+        <input
+          value={reason}
+          onChange={(e) => setReason(e.currentTarget.value)}
+          className={`min-w-40 flex-1 ${FIELD_SM}`}
+          placeholder="Reason"
+          aria-label="Reason"
+        />
+        <Button
+          size="sm"
+          disabled={!target || !reason.trim() || (days.trim() !== "" && !/^[1-9]\d{0,3}$/.test(days.trim()))}
+          onClick={() =>
+            void run(target, () =>
+              api.admin.grantEntitlement(target, {
+                tier: "pro",
+                reason: reason.trim(),
+                ...(days.trim() === "" ? {} : { days: Number(days.trim()) }),
+              }),
+            )
+          }
+        >
+          Grant Pro
+        </Button>
+      </form>
+      {shown && (
+        <div className="space-y-2 text-sm">
+          <p>
+            <span className="[overflow-wrap:anywhere]">{shown.userId}</span> is on{" "}
+            <strong>{shown.data.tier}</strong>.
+          </p>
+          {shown.data.items.length === 0 && <p className="text-slate-500">No grants.</p>}
+          <ul className="space-y-1">
+            {shown.data.items.map((item) => (
+              <li key={item.id} className="flex flex-wrap items-center gap-2">
+                <Badge tone={item.status === "active" ? "ok" : "neutral"}>{item.status}</Badge>
+                <span>
+                  {item.tier} · {item.source} · confirmed {formatDate(item.lastVerifiedAt)}
+                  {item.currentPeriodEnd === null ? "" : ` · ends ${formatDate(item.currentPeriodEnd)}`}
+                </span>
+                {item.source === "manual" && item.status === "active" && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={!reason.trim()}
+                    title={reason.trim() ? undefined : "Enter a reason first"}
+                    onClick={() =>
+                      void run(shown.userId, () =>
+                        api.admin.revokeEntitlement(item.id, { reason: reason.trim() }),
+                      )
+                    }
+                  >
+                    Revoke
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
   );
 }
 

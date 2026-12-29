@@ -3,7 +3,6 @@ import {
   buildDownloadUrl,
   buildShareUrl,
   buildViewUrl,
-  DAY_MS,
   type GetTraceResponse,
   HEADERS,
   ListTracesQuerySchema,
@@ -74,25 +73,31 @@ export function createTraceRoutes(): Hono<CoreEnv> {
     const id = parseOr404(TraceIdSchema, c.req.param("id"));
     const patch = await parseJsonBody(c, PatchTraceRequestSchema);
     const { traces, now } = c.var.services;
-    const limits = TIER_LIMITS.free;
-    if (patch.extendExpiry && !limits.canExtendExpiry)
+    const limits = TIER_LIMITS[user.tier];
+    // On a tier whose traces never expire there is nothing to extend: the request is accepted and changes nothing.
+    const retentionDays = limits.retentionDays;
+    if (patch.extendExpiry && retentionDays !== null && !limits.canExtendExpiry)
       throw new ApiError("FORBIDDEN", "Expiry cannot be extended");
     if (patch.visibility === "private" && !limits.canSetPrivate) {
       throw new ApiError("FORBIDDEN", "Private traces are not available");
     }
-    const t = now();
-    const rec = await traces.updateOwned(
-      user.id,
-      id,
-      {
-        ...(patch.title === undefined ? {} : { title: patch.title }),
-        ...(patch.description === undefined ? {} : { description: patch.description }),
-        ...(patch.tags === undefined ? {} : { tags: patch.tags }),
-        ...(patch.visibility === undefined ? {} : { visibility: patch.visibility }),
-        ...(patch.extendExpiry ? { extendExpiryTo: t + limits.retentionDays * DAY_MS } : {}),
-      },
-      t,
-    );
+    const meta = {
+      ...(patch.title === undefined ? {} : { title: patch.title }),
+      ...(patch.description === undefined ? {} : { description: patch.description }),
+      ...(patch.tags === undefined ? {} : { tags: patch.tags }),
+      ...(patch.visibility === undefined ? {} : { visibility: patch.visibility }),
+    };
+    // One statement either way, so a refused extension applies nothing else from the request.
+    const rec = patch.extendExpiry
+      ? await traces.extendExpiryOwned(user.id, id, meta, now())
+      : await traces.updateOwned(user.id, id, meta, now());
+    if (rec === "quota_exceeded") {
+      throw new ApiError(
+        "QUOTA_EXCEEDED",
+        "Expiry cannot be extended while the account is over its trace or storage limit",
+        { limit: "extend_expiry" },
+      );
+    }
     if (!rec) throw new ApiError("NOT_FOUND", "Trace not found");
     const body: PatchTraceResponse = { trace: toTraceItem(rec, c.env.APP_ORIGIN) };
     return c.json(body);

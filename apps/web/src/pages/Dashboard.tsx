@@ -1,4 +1,4 @@
-import type { ListTracesQueryInput, PatchTraceRequest, TraceItem } from "@vt/contracts";
+import type { ListTracesQueryInput, MeResponse, PatchTraceRequest, TraceItem } from "@vt/contracts";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { LinkIcon, PencilIcon, TrashIcon } from "../components/icons";
@@ -132,6 +132,16 @@ function TraceDashboard() {
         <Notice tone="warn">
           Your account is suspended. Uploads and changes are disabled, but you can still view, download and
           delete your traces.
+        </Notice>
+      )}
+      {overFreeLimits(me) && (
+        <Notice tone="warn">
+          This account is over the Free limits, so new uploads are blocked and expiry can't be extended until
+          it is back within them. Each trace expires on the date shown below; delete some to make room, or{" "}
+          <Link to="/plans" className={textLink}>
+            get Pro
+          </Link>{" "}
+          to keep them all.
         </Notice>
       )}
       <QuotaMeter me={me} />
@@ -356,7 +366,7 @@ function TraceRow({
         </select>
       </td>
       <td className="inline-flex items-center gap-1 whitespace-nowrap text-slate-600 sm:table-cell sm:px-3 sm:py-2 sm:text-inherit">
-        {formatCountdown(trace.expiresAt)}
+        {trace.expiresAt === null ? "Never" : formatCountdown(trace.expiresAt)}
         {canExtend && (
           <Button variant="ghost" size="sm" className="ml-1" onClick={() => void extend()}>
             Extend
@@ -485,5 +495,15 @@ function EditTraceModal({
         </div>
       </form>
     </Modal>
+  );
+}
+
+/** A Free account holding more than Free allows: what is left after a Pro sponsorship ends (PLAN §14.7). */
+function overFreeLimits(me: MeResponse): boolean {
+  if (me.user?.tier !== "free") return false;
+  const { maxStoredTraces, maxTotalBytes } = me.limits;
+  return (
+    (maxStoredTraces !== null && me.usage.traceCount > maxStoredTraces) ||
+    (maxTotalBytes !== null && me.usage.usedBytes > maxTotalBytes)
   );
 }
