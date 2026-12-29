@@ -1,15 +1,22 @@
 // Streaming validated upload to R2 (PLAN §13.2A step 3).
 //
-// body ──tee──▶ A: gzip magic → DecompressionStream → byte cap → "traceEvents" prefix check
-//           └─▶ B: FixedLengthStream(contentLength) ──▶ bucket.put(key, { sha256 })
-// Any failure in A aborts B (AbortController), any failure in B cancels A; on failure the object is deleted
-// best-effort and a typed ApiError is thrown.
+// body ─▶ one loop ─▶ FixedLengthStream(contentLength) ─▶ bucket.put(key, { sha256 })
+//             │
+//             └─▶ inspector: gzip magic, "traceEvents" prefix of the first few KiB, declared raw size (validate.ts)
 //
-// tee() buffers the chunks the slower branch has not consumed yet. A (CPU-bound decompression) is normally the slower
-// branch, so memory is bounded by the compressed body (≤ 25 MiB, accepted by PLAN §13.2A for v1.0) — never by the
-// decompressed size: A discards its output and a bomb is cut off at the cap/prefix check.
+// The loop reads one chunk, shows it to the inspector (which keeps at most the first few KiB) and waits for R2 to
+// take it before reading the next one. The FixedLengthStream does not buffer, so the request body is read at R2's
+// pace and memory stays at about one chunk whatever the body size and however slow R2 or the client is. The body is
+// not decompressed here; see validate.ts for what is and is not checked.
+//
+// On failure the object is deleted best-effort and a typed ApiError is thrown.
 import { ApiError } from "@vt/contracts";
-import { createTraceGzipValidator, type TraceValidatorOptions } from "./validate";
+import {
+  createTraceInspector,
+  type TraceInspector,
+  type TraceValidationResult,
+  type TraceValidatorOptions,
+} from "./validate";
 
 export interface StreamValidatedUploadInput extends TraceValidatorOptions {
   bucket: R2Bucket;
@@ -20,6 +27,9 @@ export interface StreamValidatedUploadInput extends TraceValidatorOptions {
   /** Lowercase hex SHA-256 the client declared; R2 verifies it while storing. */
   sha256Hex: string;
 }
+
+/** `rawBytes` is the uncompressed size the gzip trailer declares: client-supplied, for display only. */
+export type StreamValidatedUploadResult = TraceValidationResult;
 
 /** The original upload error, with a marker that Cron must retry deleting its R2 key. */
 export class UploadCleanupFailed extends ApiError {
@@ -41,42 +51,45 @@ export function mapR2PutError(err: unknown): ApiError {
   return new ApiError("INTERNAL_ERROR", "Failed to store trace");
 }
 
-export async function streamValidatedUploadToR2(input: StreamValidatedUploadInput): Promise<void> {
+export async function streamValidatedUploadToR2(
+  input: StreamValidatedUploadInput,
+): Promise<StreamValidatedUploadResult> {
   const { bucket, body, contentLength, r2Key } = input;
   if (!body) throw new ApiError("VALIDATION_ERROR", "Request body is required");
 
-  const ac = new AbortController();
-  const [branchA, branchB] = body.tee();
+  const abort = new AbortController();
+  const stored = new AbortController();
   const fixed = new FixedLengthStream(contentLength);
+  const inspector = createTraceInspector(input);
+  // A trace that is refused on its opening bytes stops the upload there instead of storing the rest first.
+  inspector.early.catch((err: unknown) => abort.abort(err));
 
-  const validation = createTraceGzipValidator(input)
-    .validate(branchA, ac.signal)
-    .catch((err: unknown) => {
-      ac.abort(err);
-      throw err;
-    });
-  const piping = pump(branchB, fixed.writable, ac.signal);
-  const putting = bucket
-    .put(r2Key, fixed.readable, {
+  const pumping = pump(body, fixed.writable, inspector, contentLength, abort.signal, stored.signal);
+  // In an async function so that a `put` that throws synchronously is a rejection like any other.
+  const putting = (async () =>
+    bucket.put(r2Key, fixed.readable, {
       sha256: input.sha256Hex,
       httpMetadata: { contentType: "application/gzip" },
-    })
-    .catch((err: unknown) => {
-      ac.abort(err);
+    }))().then(
+    (object) => {
+      // `put` is done with the stream, whether or not it took everything written to it; see `pump`.
+      stored.abort();
+      return object;
+    },
+    (err: unknown) => {
+      // `put` may have failed without taking what was written to it; do not leave that write (or a read) pending.
+      abort.abort(err);
       throw err;
-    });
+    },
+  );
 
-  const [v, p, u] = await Promise.allSettled([validation, piping, putting]);
+  const [p, u] = await Promise.allSettled([pumping, putting]);
+  if (p.status === "fulfilled" && u.status === "fulfilled") return p.value;
 
-  if (v.status === "fulfilled" && u.status === "fulfilled") {
-    // p can only have failed after put succeeded if the stream was already closed; ignore.
-    return;
-  }
-  // Prefer the validation verdict: it is what the client must fix, and it triggered the abort of B/put.
+  // Prefer what the inspector or the length check found: it is what the client must fix.
   let failure: ApiError;
-  if (v.status === "rejected" && v.reason instanceof ApiError) failure = v.reason;
+  if (p.status === "rejected" && p.reason instanceof ApiError) failure = p.reason;
   else if (u.status === "rejected") failure = mapR2PutError(u.reason);
-  else if (v.status === "rejected") failure = mapR2PutError(v.reason);
   else if (p.status === "rejected") failure = mapR2PutError(p.reason);
   else failure = new ApiError("INTERNAL_ERROR", "Upload failed");
   try {
@@ -87,35 +100,73 @@ export async function streamValidatedUploadToR2(input: StreamValidatedUploadInpu
   throw failure;
 }
 
+const lengthMismatch = () => new ApiError("VALIDATION_ERROR", "Body length does not match Content-Length");
+
 /**
- * Copy `src` into `dst` honoring `signal`. Used instead of `pipeTo` because workerd does not implement
- * `pipeTo` from a `tee()` branch into a (Identity/FixedLength)TransformStream writable
- * ("Inter-TransformStream ReadableStream.pipeTo() is not implemented").
+ * Copy `src` into `sink` one chunk at a time, waiting for each write before the next read, and return the
+ * inspector's result. Aborting `signal` cancels `src` and aborts `sink`. Aborting `stored` says that nothing reads
+ * `sink` any more: writes to it stop mattering, and the rest of `src` goes to the inspector only.
+ *
+ * A reader/writer loop on purpose: workerd does not implement `pipeTo` into a FixedLengthStream writable from
+ * every kind of readable ("Inter-TransformStream ReadableStream.pipeTo() is not implemented").
  */
 async function pump(
   src: ReadableStream<Uint8Array>,
-  dst: WritableStream<Uint8Array>,
+  sink: WritableStream<Uint8Array>,
+  inspector: TraceInspector,
+  contentLength: number,
   signal: AbortSignal,
-): Promise<void> {
-  const reader = src.getReader();
-  const writer = dst.getWriter();
-  const onAbort = () => {
-    reader.cancel(signal.reason).catch(() => {});
-    writer.abort(signal.reason).catch(() => {});
+  stored: AbortSignal,
+): Promise<TraceValidationResult> {
+  const writer = sink.getWriter();
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let bytesRead = 0;
+  const stop = (reason: unknown) => {
+    reader?.cancel(reason).catch(() => {});
+    writer.abort(reason).catch(() => {});
   };
+  const onAbort = () => stop(signal.reason);
+  const onStored = () => void writer.abort().catch(() => {});
+  const toSink = (step: Promise<void>) =>
+    step.catch((err: unknown) => {
+      if (!stored.aborted) throw err;
+    });
   signal.addEventListener("abort", onAbort, { once: true });
+  stored.addEventListener("abort", onStored, { once: true });
   try {
-    if (signal.aborted) throw signal.reason;
+    // Inside the `try`: a body that is already locked must still abort the writable, or R2 waits forever.
+    reader = src.getReader();
     for (;;) {
-      const { done, value } = await reader.read();
+      if (signal.aborted) throw signal.reason;
+      const { done, value } = await reader.read().catch((): never => {
+        if (signal.aborted) throw signal.reason;
+        // The request body itself failed (for example the client went away): the gzip data is incomplete.
+        throw new ApiError("INVALID_GZIP", "Body is not valid gzip data");
+      });
+      // A reader cancelled by `signal` reports `done`; that is an abort, not the end of the body.
+      if (signal.aborted) throw signal.reason;
       if (done) break;
-      await writer.write(value);
+      bytesRead += value.byteLength;
+      // Checked here so that it is reported as such, whatever R2 has made of the declared length by now.
+      if (bytesRead > contentLength) throw lengthMismatch();
+      inspector.push(value);
+      await toSink(writer.write(value));
     }
-    await writer.close();
+    // Also checked here: once `stored` has fired, the sink no longer reports a body that ended early.
+    if (bytesRead !== contentLength) throw lengthMismatch();
+    await toSink(writer.close());
   } catch (err) {
-    onAbort();
+    stop(err);
+    // R2 refusing a body that arrived in full (a checksum mismatch, say) does not make the inspector's verdict on
+    // that body moot: a trace that is itself invalid is reported as that, which is what the client must fix first.
+    if (bytesRead === contentLength && !(err instanceof ApiError)) {
+      await inspector.end();
+    }
+    inspector.cancel(err);
     throw err;
   } finally {
     signal.removeEventListener("abort", onAbort);
+    stored.removeEventListener("abort", onStored);
   }
+  return inspector.end();
 }
