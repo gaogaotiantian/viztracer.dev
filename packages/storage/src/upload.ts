@@ -12,8 +12,8 @@
 // flight, whatever the body size and however slow R2, decompression or the client is. (The earlier `tee()` design
 // buffered everything the slower side had not consumed yet: up to the whole compressed body.)
 //
-// Any failure on either side aborts the other (AbortController); on failure the object is deleted best-effort and
-// a typed ApiError is thrown.
+// A failure on either side stops the other; on failure the object is deleted best-effort and a typed ApiError is
+// thrown.
 import { ApiError } from "@vt/contracts";
 import { createTraceGzipValidator, type TraceGzipValidator, type TraceValidatorOptions } from "./validate";
 
@@ -60,24 +60,40 @@ export async function streamValidatedUploadToR2(
   const { bucket, body, contentLength, r2Key } = input;
   if (!body) throw new ApiError("VALIDATION_ERROR", "Request body is required");
 
-  const ac = new AbortController();
-  const abortOnFailure = (err: unknown): never => {
-    ac.abort(err);
-    throw err;
-  };
+  // Two scopes, so that the validator is always told about a failure elsewhere before its input is cut off (it
+  // would otherwise report the cut as broken gzip), and so that a put which fails once the whole body has been
+  // delivered (a checksum mismatch) leaves the validator to finish: its verdict on that body is what the client
+  // must fix first.
+  const pumpAbort = new AbortController();
+  const validationAbort = new AbortController();
   const fixed = new FixedLengthStream(contentLength);
   const gate = new TransformStream<Uint8Array, Uint8Array>();
+  let bytesRead = 0;
 
   const validation = (input.validator ?? createTraceGzipValidator(input))
-    .validate(gate.readable, ac.signal)
-    .catch(abortOnFailure);
-  const pumping = pumpToBoth(body, fixed.writable, gate.writable, ac.signal).catch(abortOnFailure);
-  const putting = bucket
-    .put(r2Key, fixed.readable, {
+    .validate(gate.readable, validationAbort.signal)
+    .catch((err: unknown) => {
+      pumpAbort.abort(err);
+      throw err;
+    });
+  const pumping = pumpToBoth(body, fixed.writable, gate.writable, pumpAbort.signal, {
+    onRead: (bytes) => {
+      bytesRead += bytes;
+    },
+    onFailure: (err) => validationAbort.abort(err),
+  });
+  // In an async function so that a `put` that throws synchronously is a rejection like any other.
+  const putting = (async () =>
+    bucket.put(r2Key, fixed.readable, {
       sha256: input.sha256Hex,
       httpMetadata: { contentType: "application/gzip" },
-    })
-    .catch(abortOnFailure);
+    }))().catch((err: unknown) => {
+    if (bytesRead < contentLength) {
+      validationAbort.abort(err);
+      pumpAbort.abort(err);
+    }
+    throw err;
+  });
 
   const [v, p, u] = await Promise.allSettled([validation, pumping, putting]);
 
@@ -103,7 +119,8 @@ export async function streamValidatedUploadToR2(
 
 /**
  * Copy `src` into both `a` and `b`, one chunk at a time, waiting for both writes before the next read. Honors
- * `signal`: an abort cancels `src` and aborts both writables.
+ * `signal`: an abort cancels `src` and aborts both writables. `onRead` reports each chunk as it is read;
+ * `onFailure` is called with a failure of the copy itself before the writables are aborted.
  *
  * A reader/writer loop on purpose: workerd does not implement `pipeTo` into a FixedLength/Identity TransformStream
  * writable from every kind of readable ("Inter-TransformStream ReadableStream.pipeTo() is not implemented").
@@ -113,27 +130,37 @@ async function pumpToBoth(
   a: WritableStream<Uint8Array>,
   b: WritableStream<Uint8Array>,
   signal: AbortSignal,
+  hooks: { onRead(bytes: number): void; onFailure(err: unknown): void },
 ): Promise<void> {
-  const reader = src.getReader();
   const writers = [a.getWriter(), b.getWriter()];
-  const onAbort = () => {
-    reader.cancel(signal.reason).catch(() => {});
-    for (const w of writers) w.abort(signal.reason).catch(() => {});
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  const stop = (reason: unknown) => {
+    reader?.cancel(reason).catch(() => {});
+    for (const w of writers) w.abort(reason).catch(() => {});
   };
+  const onAbort = () => stop(signal.reason);
   signal.addEventListener("abort", onAbort, { once: true });
   try {
+    // Inside the `try`: a body that is already locked must still abort both writables, or R2 waits forever.
+    reader = src.getReader();
     for (;;) {
       if (signal.aborted) throw signal.reason;
-      const { done, value } = await reader.read();
+      const { done, value } = await reader.read().catch((): never => {
+        // The request body itself failed (for example the client went away). Reported like a body that ends
+        // in the middle of its gzip data, which is what the validator used to make of it.
+        if (signal.aborted) throw signal.reason;
+        throw new ApiError("INVALID_GZIP", "Body is not valid gzip data");
+      });
       // A cancelled reader reports `done`; that is an abort, not the end of the body.
       if (signal.aborted) throw signal.reason;
       if (done) break;
+      hooks.onRead(value.byteLength);
       await Promise.all(writers.map((w) => w.write(value)));
     }
     await Promise.all(writers.map((w) => w.close()));
   } catch (err) {
-    reader.cancel(err).catch(() => {});
-    for (const w of writers) w.abort(err).catch(() => {});
+    if (!signal.aborted) hooks.onFailure(err);
+    stop(err);
     throw err;
   } finally {
     signal.removeEventListener("abort", onAbort);

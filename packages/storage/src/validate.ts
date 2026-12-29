@@ -12,7 +12,9 @@ export interface TraceValidatorOptions {
 type PrefixVerdict = "ok" | "bad" | "undecided";
 
 function judgePrefix(prefix: Uint8Array): PrefixVerdict {
-  let text = new TextDecoder("utf-8").decode(prefix); // BOM is kept by default; strip explicitly below
+  // `stream: true` holds back a multi-byte sequence (such as the BOM) that the prefix so far ends in the middle of,
+  // instead of decoding it to U+FFFD. The BOM is kept by default; strip explicitly below.
+  let text = new TextDecoder("utf-8").decode(prefix, { stream: true });
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   const trimmed = text.trimStart();
   if (trimmed === "") return "undecided";
@@ -40,6 +42,10 @@ export interface TraceGzipValidator {
  * a write inflates its whole input at once and settles whether or not anything reads the output, which then waits
  * inside the stream. Deflate expands at most about 1032 times, so one slice can put at most ~4 MiB there, and
  * `validate` lets the reader take all of it before writing the next slice.
+ *
+ * This is a mitigation, not a guarantee: the stream does not expose how much output it holds, so "the reader took
+ * all of it" is inferred from timing (see `outputDrained`). If a runtime change breaks that inference the result is
+ * the old behaviour (output piling up), never a wrong verdict.
  */
 const FEED_SLICE_BYTES = 4096;
 

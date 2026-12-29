@@ -215,7 +215,7 @@ function deterministicBytes(length: number, seed: string): Buffer {
 /**
  * A VizTracer-shaped trace whose gzip size is close to `sizeMib`. Base64 of random bytes is ~6 bits/char, so gzip
  * output ≈ the raw random length. With `rawMib`, a second event carries repeated filler (which gzip shrinks about
- * 1000 times) so the uncompressed size reaches `rawMib`. Built from Buffers: a 500 MiB trace is too close to V8's
+ * 500 times) so the uncompressed size reaches `rawMib`. Built from Buffers: a 500 MiB trace is too close to V8's
  * maximum string length to go through JSON.stringify. The actual sizes are reported.
  */
 function makeTrace(sizeMib: number, rawMib: number | null): Buffer {
@@ -245,8 +245,9 @@ function makeTrace(sizeMib: number, rawMib: number | null): Buffer {
           `(about ${Math.ceil((fixed + blobLength(randomBytes)) / MIB)} MiB)`,
       );
     }
-    // Leave room in the gzip budget for the compressed filler, then top the filler up to the exact raw size.
-    randomBytes = Math.max(0, randomBytes - Math.ceil(padBytes / 900));
+    // Leave room in the gzip budget for the compressed filler (gzip shrinks it about 500 times), then top the
+    // filler up to the exact raw size.
+    randomBytes = Math.max(0, randomBytes - Math.ceil(padBytes / 450));
     padBytes = rawMib * MIB - fixed - padHead.byteLength - blobLength(randomBytes);
   }
   const blob = Buffer.from(
@@ -339,6 +340,8 @@ function put(
           body: Buffer.concat(chunks).toString("utf8"),
           ms: performance.now() - start,
         });
+        // Answered before the body was complete: drop the connection instead of leaving the request half-sent.
+        if (!req.writableEnded) req.destroy();
       });
     });
     req.on("error", (error) => {
@@ -484,7 +487,9 @@ async function main(): Promise<void> {
   const gz = gzipSync(trace, { level: 6 });
   const rawBytes = trace.byteLength;
   if (gz.byteLength > opts.sizeMib * MIB) {
-    throw new Error(`generated gzip is larger than --size-mib: ${gz.byteLength} bytes`);
+    throw new Error(
+      `generated gzip is larger than --size-mib (${gz.byteLength} bytes): raise --size-mib or lower --raw-mib`,
+    );
   }
   const sha = sha256Hex(gz);
   console.log(

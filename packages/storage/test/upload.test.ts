@@ -13,13 +13,14 @@ import {
   smallTraceV2,
   utf8,
 } from "@vt/test-fixtures";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   copyObject,
   createTraceGzipValidator,
   deleteKeys,
   streamValidatedUploadToR2,
   type TraceGzipValidator,
+  UploadCleanupFailed,
   validateGzipTraceStream,
 } from "../src";
 
@@ -38,6 +39,39 @@ describe("validateGzipTraceStream", () => {
   it("accepts a trace and tolerates leading whitespace/BOM", async () => {
     await validateGzipTraceStream(bytesToStream(await gzip(smallTraceV2())));
     await validateGzipTraceStream(bytesToStream(await gzip(`﻿ \n${smallTraceV2()}`)));
+  });
+
+  it("accepts a BOM that arrives split across decompressed chunks", async () => {
+    // A stored (uncompressed) deflate block maps input bytes to output bytes one to one, and the gzip FEXTRA field
+    // pads the header, so the validator's first 4096-byte slice ends after exactly `bomBytes` bytes of the BOM.
+    const crcTable = Array.from({ length: 256 }, (_, n) => {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      return c >>> 0;
+    });
+    const storedGzip = (data: Uint8Array, extraLength: number) => {
+      let crc = 0xffffffff;
+      for (const byte of data) crc = (crcTable[(crc ^ byte) & 0xff] ?? 0) ^ (crc >>> 8);
+      crc = (crc ^ 0xffffffff) >>> 0;
+      const out = new Uint8Array(12 + extraLength + 5 + data.byteLength + 8);
+      const view = new DataView(out.buffer);
+      out.set([0x1f, 0x8b, 8, 4, 0, 0, 0, 0, 0, 255]);
+      view.setUint16(10, extraLength, true);
+      let at = 12 + extraLength;
+      out[at] = 1; // final block, stored
+      view.setUint16(at + 1, data.byteLength, true);
+      view.setUint16(at + 3, ~data.byteLength & 0xffff, true);
+      at += 5;
+      out.set(data, at);
+      view.setUint32(at + data.byteLength, crc, true);
+      view.setUint32(at + data.byteLength + 4, data.byteLength, true);
+      return out;
+    };
+    const trace = new Uint8Array([0xef, 0xbb, 0xbf, ...utf8(smallTraceV2())]);
+    for (const bomBytes of [1, 2]) {
+      const gz = storedGzip(trace, 4096 - 12 - 5 - bomBytes);
+      expect(await validateGzipTraceStream(bytesToStream(gz))).toEqual({ rawBytes: trace.byteLength });
+    }
   });
 
   it("maps failures to typed errors", async () => {
@@ -75,6 +109,20 @@ describe("validateGzipTraceStream", () => {
     );
     expect(code).toBe("DECOMPRESSION_LIMIT_EXCEEDED");
     expect(total()).toBeLessThanOrEqual(64 * 1024);
+
+    // The same when the whole bomb arrives as one chunk: count what is written to the decompressor directly.
+    // 64 MiB of output is about 16 slices of 4096 bytes at this bomb's ratio; unpaced, all ~175 are written.
+    const write = vi.spyOn(WritableStreamDefaultWriter.prototype, "write");
+    try {
+      const oneChunk = validateGzipTraceStream(bytesToStream(bomb, bomb.byteLength), {
+        maxDecompressedBytes: 64 * 1024 * 1024,
+      });
+      expect(await codeOf(oneChunk)).toBe("DECOMPRESSION_LIMIT_EXCEEDED");
+      expect(write.mock.calls.length).toBeGreaterThan(8);
+      expect(write.mock.calls.length).toBeLessThanOrEqual(32);
+    } finally {
+      write.mockRestore();
+    }
   }, 60_000);
 });
 
@@ -132,6 +180,44 @@ describe("streamValidatedUploadToR2", () => {
     );
     for (const k of ["nt", "cg", "bomb"]) expect(await bucket.head(`traces/${k}.json.gz`)).toBeNull();
   }, 60_000);
+
+  it("reports what is wrong with the trace even when the checksum is wrong too", async () => {
+    const wrong = { sha: "0".repeat(64) };
+    expect(await codeOf(upload(await nonTraceGzip(), "traces/both1.json.gz", wrong))).toBe(
+      "INVALID_TRACE_JSON",
+    );
+    expect(await codeOf(upload(new Uint8Array([0x1f]), "traces/both2.json.gz", wrong))).toBe("INVALID_GZIP");
+  });
+
+  it("a request body that fails or is already locked ends the upload instead of hanging", async () => {
+    const gz = await gzip(smallTraceV2());
+    const failing = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(gz.subarray(0, 20));
+      },
+      pull(controller) {
+        controller.error(new Error("client went away"));
+      },
+    });
+    const locked = bytesToStream(gz);
+    locked.getReader();
+    for (const [body, key] of [
+      [failing, "traces/body-fails.json.gz"],
+      [locked, "traces/body-locked.json.gz"],
+    ] as const) {
+      const code = await codeOf(
+        streamValidatedUploadToR2({
+          bucket,
+          body,
+          contentLength: gz.byteLength,
+          r2Key: key,
+          sha256Hex: await sha256Hex(gz),
+        }),
+      );
+      expect(code).toBe(body === failing ? "INVALID_GZIP" : "INTERNAL_ERROR");
+      expect(await bucket.head(key)).toBeNull();
+    }
+  });
 });
 
 // The body is read in one pass that waits for both the R2 side and the validation side before the next read, so
@@ -284,6 +370,19 @@ describe("streamValidatedUploadToR2 backpressure", () => {
     expect(body.cancelled()).toBe(true);
     expect(body.read()).toBeLessThanOrEqual(10 * CHUNK + MAX_LEAD);
     expect(deleted).toEqual(["traces/r2-outage.json.gz"]);
+
+    // When the object cannot be deleted either, the same error comes back marked for Cron to retry the delete.
+    const stuck = fakeBucket({ failAfterBytes: 10 * CHUNK });
+    stuck.bucket.delete = () => Promise.reject(new Error("still down"));
+    const err = await streamValidatedUploadToR2({
+      bucket: stuck.bucket,
+      body: meteredBody(gz).stream,
+      contentLength: gz.byteLength,
+      r2Key: "traces/r2-outage-2.json.gz",
+      sha256Hex: await sha256Hex(gz),
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UploadCleanupFailed);
+    expect(err).toMatchObject({ code: "INTERNAL_ERROR" });
   }, 60_000);
 
   it("stores a body larger than 25 MiB and reports its raw size", async () => {
