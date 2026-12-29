@@ -189,6 +189,30 @@ describe("streamValidatedUploadToR2", () => {
     expect(await codeOf(upload(new Uint8Array([0x1f]), "traces/both2.json.gz", wrong))).toBe("INVALID_GZIP");
   });
 
+  it("a put that rejects without reading the body ends the upload", async () => {
+    const deleted: string[] = [];
+    const refusing = {
+      put: () => Promise.reject(new Error("R2 failed")),
+      delete: async (key: string) => void deleted.push(key),
+    } as unknown as R2Bucket;
+    const attempt = async (bytes: Uint8Array<ArrayBuffer>, chunkSize: number) =>
+      codeOf(
+        streamValidatedUploadToR2({
+          bucket: refusing,
+          body: bytesToStream(bytes, chunkSize),
+          contentLength: bytes.byteLength,
+          r2Key: "traces/refused.json.gz",
+          sha256Hex: await sha256Hex(bytes),
+        }),
+      );
+    const valid = await gzip(smallTraceV2());
+    // Whole body in one chunk (already "delivered" when put rejects) and in many.
+    expect(await attempt(valid, valid.byteLength)).toBe("INTERNAL_ERROR");
+    expect(await attempt(valid, 16)).toBe("INTERNAL_ERROR");
+    expect(await attempt(await nonTraceGzip(), 1 << 20)).toBe("INVALID_TRACE_JSON");
+    expect(deleted.length).toBe(3);
+  });
+
   it("a request body that fails or is already locked ends the upload instead of hanging", async () => {
     const gz = await gzip(smallTraceV2());
     const failing = new ReadableStream<Uint8Array>({

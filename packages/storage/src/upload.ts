@@ -66,6 +66,7 @@ export async function streamValidatedUploadToR2(
   // must fix first.
   const pumpAbort = new AbortController();
   const validationAbort = new AbortController();
+  const r2Release = new AbortController();
   const fixed = new FixedLengthStream(contentLength);
   const gate = new TransformStream<Uint8Array, Uint8Array>();
   let bytesRead = 0;
@@ -76,7 +77,12 @@ export async function streamValidatedUploadToR2(
       pumpAbort.abort(err);
       throw err;
     });
-  const pumping = pumpToBoth(body, fixed.writable, gate.writable, pumpAbort.signal, {
+  const pumping = pumpToBoth(body, fixed.writable, gate.writable, {
+    signal: pumpAbort.signal,
+    releaseA: r2Release.signal,
+    // Once the declared length has been read, what R2 makes of it arrives through `putting`; a write to R2 that
+    // fails from then on must not stop the validator from seeing the rest.
+    aIsOptional: () => bytesRead >= contentLength,
     onRead: (bytes) => {
       bytesRead += bytes;
     },
@@ -91,6 +97,9 @@ export async function streamValidatedUploadToR2(
     if (bytesRead < contentLength) {
       validationAbort.abort(err);
       pumpAbort.abort(err);
+    } else {
+      // `put` may have failed without taking everything written to it; do not leave that write pending.
+      r2Release.abort(err);
     }
     throw err;
   });
@@ -117,10 +126,21 @@ export async function streamValidatedUploadToR2(
   throw failure;
 }
 
+interface PumpOptions {
+  /** Aborting cancels `src` and aborts both writables. */
+  signal: AbortSignal;
+  /** Aborting aborts `a` only. */
+  releaseA: AbortSignal;
+  /** While this returns true, a failed write to `a` (or close of it) does not fail the copy. */
+  aIsOptional(): boolean;
+  /** Called with the size of each chunk as it is read. */
+  onRead(bytes: number): void;
+  /** Called with a failure of the copy itself, before the writables are aborted. */
+  onFailure(err: unknown): void;
+}
+
 /**
- * Copy `src` into both `a` and `b`, one chunk at a time, waiting for both writes before the next read. Honors
- * `signal`: an abort cancels `src` and aborts both writables. `onRead` reports each chunk as it is read;
- * `onFailure` is called with a failure of the copy itself before the writables are aborted.
+ * Copy `src` into both `a` and `b`, one chunk at a time, waiting for both writes before the next read.
  *
  * A reader/writer loop on purpose: workerd does not implement `pipeTo` into a FixedLength/Identity TransformStream
  * writable from every kind of readable ("Inter-TransformStream ReadableStream.pipeTo() is not implemented").
@@ -129,17 +149,27 @@ async function pumpToBoth(
   src: ReadableStream<Uint8Array>,
   a: WritableStream<Uint8Array>,
   b: WritableStream<Uint8Array>,
-  signal: AbortSignal,
-  hooks: { onRead(bytes: number): void; onFailure(err: unknown): void },
+  opts: PumpOptions,
 ): Promise<void> {
-  const writers = [a.getWriter(), b.getWriter()];
+  const { signal } = opts;
+  const writerA = a.getWriter();
+  const writerB = b.getWriter();
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   const stop = (reason: unknown) => {
     reader?.cancel(reason).catch(() => {});
-    for (const w of writers) w.abort(reason).catch(() => {});
+    writerA.abort(reason).catch(() => {});
+    writerB.abort(reason).catch(() => {});
   };
   const onAbort = () => stop(signal.reason);
+  const onReleaseA = () => {
+    writerA.abort(opts.releaseA.reason).catch(() => {});
+  };
+  const toA = (step: Promise<void>) =>
+    step.catch((err: unknown) => {
+      if (!opts.aIsOptional()) throw err;
+    });
   signal.addEventListener("abort", onAbort, { once: true });
+  opts.releaseA.addEventListener("abort", onReleaseA, { once: true });
   try {
     // Inside the `try`: a body that is already locked must still abort both writables, or R2 waits forever.
     reader = src.getReader();
@@ -154,15 +184,16 @@ async function pumpToBoth(
       // A cancelled reader reports `done`; that is an abort, not the end of the body.
       if (signal.aborted) throw signal.reason;
       if (done) break;
-      hooks.onRead(value.byteLength);
-      await Promise.all(writers.map((w) => w.write(value)));
+      opts.onRead(value.byteLength);
+      await Promise.all([toA(writerA.write(value)), writerB.write(value)]);
     }
-    await Promise.all(writers.map((w) => w.close()));
+    await Promise.all([toA(writerA.close()), writerB.close()]);
   } catch (err) {
-    if (!signal.aborted) hooks.onFailure(err);
+    if (!signal.aborted) opts.onFailure(err);
     stop(err);
     throw err;
   } finally {
     signal.removeEventListener("abort", onAbort);
+    opts.releaseA.removeEventListener("abort", onReleaseA);
   }
 }
