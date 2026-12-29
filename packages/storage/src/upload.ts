@@ -85,6 +85,11 @@ export async function streamValidatedUploadToR2(
     aIsOptional: () => bytesRead >= contentLength,
     onRead: (bytes) => {
       bytesRead += bytes;
+      // Checked here, not left to the FixedLengthStream: its refusal of the extra bytes is a write failure on
+      // the R2 side, which is tolerated once the declared length has been read.
+      if (bytesRead > contentLength) {
+        throw new ApiError("VALIDATION_ERROR", "Body length does not match Content-Length");
+      }
     },
     onFailure: (err) => validationAbort.abort(err),
   });
@@ -98,7 +103,8 @@ export async function streamValidatedUploadToR2(
       validationAbort.abort(err);
       pumpAbort.abort(err);
     } else {
-      // `put` may have failed without taking everything written to it; do not leave that write pending.
+      // `put` may have failed without taking everything written to it; do not leave that write pending, and do
+      // not wait for more of a body whose declared length has already arrived.
       r2Release.abort(err);
     }
     throw err;
@@ -129,11 +135,11 @@ export async function streamValidatedUploadToR2(
 interface PumpOptions {
   /** Aborting cancels `src` and aborts both writables. */
   signal: AbortSignal;
-  /** Aborting aborts `a` only. */
+  /** Aborting aborts `a` and ends the copy as if `src` had ended: `b` is closed normally. */
   releaseA: AbortSignal;
   /** While this returns true, a failed write to `a` (or close of it) does not fail the copy. */
   aIsOptional(): boolean;
-  /** Called with the size of each chunk as it is read. */
+  /** Called with the size of each chunk as it is read, before it is written; may throw to fail the copy. */
   onRead(bytes: number): void;
   /** Called with a failure of the copy itself, before the writables are aborted. */
   onFailure(err: unknown): void;
@@ -163,6 +169,7 @@ async function pumpToBoth(
   const onAbort = () => stop(signal.reason);
   const onReleaseA = () => {
     writerA.abort(opts.releaseA.reason).catch(() => {});
+    reader?.cancel(opts.releaseA.reason).catch(() => {});
   };
   const toA = (step: Promise<void>) =>
     step.catch((err: unknown) => {
@@ -181,9 +188,9 @@ async function pumpToBoth(
         if (signal.aborted) throw signal.reason;
         throw new ApiError("INVALID_GZIP", "Body is not valid gzip data");
       });
-      // A cancelled reader reports `done`; that is an abort, not the end of the body.
+      // A reader cancelled by `signal` reports `done`; that is an abort, not the end of the body.
       if (signal.aborted) throw signal.reason;
-      if (done) break;
+      if (done || opts.releaseA.aborted) break;
       opts.onRead(value.byteLength);
       await Promise.all([toA(writerA.write(value)), writerB.write(value)]);
     }

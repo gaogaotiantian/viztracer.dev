@@ -168,6 +168,17 @@ describe("streamValidatedUploadToR2", () => {
     expect(await codeOf(upload(bytes, "traces/long.json.gz", { length: bytes.byteLength + 5 }))).toBe(
       "VALIDATION_ERROR",
     );
+    // Extra bytes arriving as a chunk of their own, after the declared length has been stored in full.
+    const declared = bytes.byteLength - 5;
+    const extraChunk = streamValidatedUploadToR2({
+      bucket,
+      body: bytesToStream(bytes, declared),
+      contentLength: declared,
+      r2Key: "traces/short2.json.gz",
+      sha256Hex: await sha256Hex(bytes.subarray(0, declared)),
+    });
+    expect(await codeOf(extraChunk)).toBe("VALIDATION_ERROR");
+    expect(await bucket.head("traces/short2.json.gz")).toBeNull();
     expect(await bucket.head("traces/short.json.gz")).toBeNull();
     expect(await bucket.head("traces/long.json.gz")).toBeNull();
   });
