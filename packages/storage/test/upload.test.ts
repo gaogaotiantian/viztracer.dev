@@ -222,6 +222,19 @@ describe("streamValidatedUploadToR2", () => {
     expect(await attempt(valid, 16)).toBe("INTERNAL_ERROR");
     expect(await attempt(await nonTraceGzip(), 1 << 20)).toBe("INVALID_TRACE_JSON");
     expect(deleted.length).toBe(3);
+
+    // The declared length has arrived but the body is a native stream that is still open when put fails.
+    const open = new IdentityTransformStream();
+    const writer = open.writable.getWriter();
+    writer.write(valid).catch(() => {});
+    const stillOpen = streamValidatedUploadToR2({
+      bucket: refusing,
+      body: open.readable,
+      contentLength: valid.byteLength,
+      r2Key: "traces/refused-open.json.gz",
+      sha256Hex: await sha256Hex(valid),
+    });
+    expect(await codeOf(stillOpen)).toBe("INTERNAL_ERROR");
   });
 
   it("a request body that fails or is already locked ends the upload instead of hanging", async () => {

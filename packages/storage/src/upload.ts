@@ -182,10 +182,12 @@ async function pumpToBoth(
     reader = src.getReader();
     for (;;) {
       if (signal.aborted) throw signal.reason;
-      const { done, value } = await reader.read().catch((): never => {
+      const { done, value } = await reader.read().catch((): ReadableStreamReadResult<Uint8Array> => {
+        if (signal.aborted) throw signal.reason;
+        // Cancelling a read (see `onReleaseA`) ends it with `done` or with a rejection, depending on the stream.
+        if (opts.releaseA.aborted) return { done: true, value: undefined };
         // The request body itself failed (for example the client went away). Reported like a body that ends
         // in the middle of its gzip data, which is what the validator used to make of it.
-        if (signal.aborted) throw signal.reason;
         throw new ApiError("INVALID_GZIP", "Body is not valid gzip data");
       });
       // A reader cancelled by `signal` reports `done`; that is an abort, not the end of the body.
