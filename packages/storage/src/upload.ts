@@ -1,15 +1,21 @@
-// Streaming validated upload to R2 (PLAN §13.2A step 3).
+// Streaming validated upload to R2 (PLAN §13.2A step 3, reworked per §14.7 "Upload stream rework").
 //
-// body ──tee──▶ A: gzip magic → DecompressionStream → byte cap → "traceEvents" prefix check
-//           └─▶ B: FixedLengthStream(contentLength) ──▶ bucket.put(key, { sha256 })
-// Any failure in A aborts B (AbortController), any failure in B cancels A; on failure the object is deleted
-// best-effort and a typed ApiError is thrown.
+//                    ┌─▶ gate ─▶ gzip magic → DecompressionStream → byte cap → "traceEvents" prefix check
+// body ─▶ one loop ──┤
+//                    └─▶ FixedLengthStream(contentLength) ─▶ bucket.put(key, { sha256 })
 //
-// tee() buffers the chunks the slower branch has not consumed yet. A (CPU-bound decompression) is normally the slower
-// branch, so memory is bounded by the compressed body (≤ 25 MiB, accepted by PLAN §13.2A for v1.0) — never by the
-// decompressed size: A discards its output and a bomb is cut off at the cap/prefix check.
+// The loop reads one chunk, writes it to both sides and waits for both writes before reading the next one. Neither
+// writable buffers: a write to the FixedLengthStream settles when R2 has taken the chunk, and a write to the gate
+// (an identity TransformStream whose readable side holds nothing) settles when the validator has pulled it. The
+// validator pulls the next chunk only after the decompressed output of the previous one has been read (see
+// validate.ts). So the request body is read at the pace of the slower side and memory stays at a few chunks in
+// flight, whatever the body size and however slow R2, decompression or the client is. (The earlier `tee()` design
+// buffered everything the slower side had not consumed yet: up to the whole compressed body.)
+//
+// Any failure on either side aborts the other (AbortController); on failure the object is deleted best-effort and
+// a typed ApiError is thrown.
 import { ApiError } from "@vt/contracts";
-import { createTraceGzipValidator, type TraceValidatorOptions } from "./validate";
+import { createTraceGzipValidator, type TraceGzipValidator, type TraceValidatorOptions } from "./validate";
 
 export interface StreamValidatedUploadInput extends TraceValidatorOptions {
   bucket: R2Bucket;
@@ -19,6 +25,13 @@ export interface StreamValidatedUploadInput extends TraceValidatorOptions {
   r2Key: string;
   /** Lowercase hex SHA-256 the client declared; R2 verifies it while storing. */
   sha256Hex: string;
+  /** Replaces the default gzip trace validator. Meant for tests (for example a deliberately slow validator). */
+  validator?: TraceGzipValidator;
+}
+
+export interface StreamValidatedUploadResult {
+  /** Measured size of the decompressed trace in bytes. */
+  rawBytes: number;
 }
 
 /** The original upload error, with a marker that Cron must retry deleting its R2 key. */
@@ -41,38 +54,39 @@ export function mapR2PutError(err: unknown): ApiError {
   return new ApiError("INTERNAL_ERROR", "Failed to store trace");
 }
 
-export async function streamValidatedUploadToR2(input: StreamValidatedUploadInput): Promise<void> {
+export async function streamValidatedUploadToR2(
+  input: StreamValidatedUploadInput,
+): Promise<StreamValidatedUploadResult> {
   const { bucket, body, contentLength, r2Key } = input;
   if (!body) throw new ApiError("VALIDATION_ERROR", "Request body is required");
 
   const ac = new AbortController();
-  const [branchA, branchB] = body.tee();
+  const abortOnFailure = (err: unknown): never => {
+    ac.abort(err);
+    throw err;
+  };
   const fixed = new FixedLengthStream(contentLength);
+  const gate = new TransformStream<Uint8Array, Uint8Array>();
 
-  const validation = createTraceGzipValidator(input)
-    .validate(branchA, ac.signal)
-    .catch((err: unknown) => {
-      ac.abort(err);
-      throw err;
-    });
-  const piping = pump(branchB, fixed.writable, ac.signal);
+  const validation = (input.validator ?? createTraceGzipValidator(input))
+    .validate(gate.readable, ac.signal)
+    .catch(abortOnFailure);
+  const pumping = pumpToBoth(body, fixed.writable, gate.writable, ac.signal).catch(abortOnFailure);
   const putting = bucket
     .put(r2Key, fixed.readable, {
       sha256: input.sha256Hex,
       httpMetadata: { contentType: "application/gzip" },
     })
-    .catch((err: unknown) => {
-      ac.abort(err);
-      throw err;
-    });
+    .catch(abortOnFailure);
 
-  const [v, p, u] = await Promise.allSettled([validation, piping, putting]);
+  const [v, p, u] = await Promise.allSettled([validation, pumping, putting]);
 
   if (v.status === "fulfilled" && u.status === "fulfilled") {
-    // p can only have failed after put succeeded if the stream was already closed; ignore.
-    return;
+    // R2 stored exactly `contentLength` bytes with the declared hash and the whole body validated, so there is
+    // nothing left for a pump error to invalidate.
+    return { rawBytes: v.value.rawBytes };
   }
-  // Prefer the validation verdict: it is what the client must fix, and it triggered the abort of B/put.
+  // Prefer the validation verdict: it is what the client must fix, and it triggered the abort of the R2 side.
   let failure: ApiError;
   if (v.status === "rejected" && v.reason instanceof ApiError) failure = v.reason;
   else if (u.status === "rejected") failure = mapR2PutError(u.reason);
@@ -88,32 +102,38 @@ export async function streamValidatedUploadToR2(input: StreamValidatedUploadInpu
 }
 
 /**
- * Copy `src` into `dst` honoring `signal`. Used instead of `pipeTo` because workerd does not implement
- * `pipeTo` from a `tee()` branch into a (Identity/FixedLength)TransformStream writable
- * ("Inter-TransformStream ReadableStream.pipeTo() is not implemented").
+ * Copy `src` into both `a` and `b`, one chunk at a time, waiting for both writes before the next read. Honors
+ * `signal`: an abort cancels `src` and aborts both writables.
+ *
+ * A reader/writer loop on purpose: workerd does not implement `pipeTo` into a FixedLength/Identity TransformStream
+ * writable from every kind of readable ("Inter-TransformStream ReadableStream.pipeTo() is not implemented").
  */
-async function pump(
+async function pumpToBoth(
   src: ReadableStream<Uint8Array>,
-  dst: WritableStream<Uint8Array>,
+  a: WritableStream<Uint8Array>,
+  b: WritableStream<Uint8Array>,
   signal: AbortSignal,
 ): Promise<void> {
   const reader = src.getReader();
-  const writer = dst.getWriter();
+  const writers = [a.getWriter(), b.getWriter()];
   const onAbort = () => {
     reader.cancel(signal.reason).catch(() => {});
-    writer.abort(signal.reason).catch(() => {});
+    for (const w of writers) w.abort(signal.reason).catch(() => {});
   };
   signal.addEventListener("abort", onAbort, { once: true });
   try {
-    if (signal.aborted) throw signal.reason;
     for (;;) {
+      if (signal.aborted) throw signal.reason;
       const { done, value } = await reader.read();
+      // A cancelled reader reports `done`; that is an abort, not the end of the body.
+      if (signal.aborted) throw signal.reason;
       if (done) break;
-      await writer.write(value);
+      await Promise.all(writers.map((w) => w.write(value)));
     }
-    await writer.close();
+    await Promise.all(writers.map((w) => w.close()));
   } catch (err) {
-    onAbort();
+    reader.cancel(err).catch(() => {});
+    for (const w of writers) w.abort(err).catch(() => {});
     throw err;
   } finally {
     signal.removeEventListener("abort", onAbort);

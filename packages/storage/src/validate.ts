@@ -1,4 +1,5 @@
-// Streaming gzip trace validation (PLAN §13.2A step 3, branch A). Never buffers more than the 4 KiB prefix.
+// Streaming gzip trace validation (PLAN §13.2A step 3). Holds the 4 KiB prefix plus, at most, what one
+// `FEED_SLICE_BYTES` slice of the body decompresses to.
 import { ApiError, MAX_DECOMPRESSED_BYTES_V1 } from "@vt/contracts";
 
 export interface TraceValidatorOptions {
@@ -6,47 +7,6 @@ export interface TraceValidatorOptions {
   maxDecompressedBytes?: number;
   /** How many decompressed bytes may be inspected for the opening `{` + `"traceEvents"`. Default 4096. */
   prefixBytes?: number;
-}
-
-/** Passes bytes through, failing with `DECOMPRESSION_LIMIT_EXCEEDED` as soon as the running total exceeds `max`. */
-export class ByteLimitTransformStream extends TransformStream<Uint8Array, Uint8Array> {
-  constructor(max: number) {
-    let total = 0;
-    super({
-      transform(chunk, controller) {
-        total += chunk.byteLength;
-        if (total > max) {
-          throw new ApiError(
-            "DECOMPRESSION_LIMIT_EXCEEDED",
-            `This trace is larger than the ${max / (1024 * 1024)} MB limit for uncompressed traces.`,
-          );
-        }
-        controller.enqueue(chunk);
-      },
-    });
-  }
-}
-
-/** Fails with `INVALID_GZIP` unless the stream starts with the gzip magic `0x1f 0x8b` (checked on the first bytes). */
-function gzipMagicCheck(): TransformStream<Uint8Array, Uint8Array> {
-  let seen = 0;
-  let first = -1;
-  return new TransformStream<Uint8Array, Uint8Array>({
-    transform(chunk, controller) {
-      for (let i = 0; i < chunk.byteLength && seen < 2; i++, seen++) {
-        const b = chunk[i];
-        if (seen === 0) first = b ?? -1;
-        else if (first !== 0x1f || b !== 0x8b) throw new ApiError("INVALID_GZIP", "Body is not gzip data");
-      }
-      if (seen === 1 && chunk.byteLength > 0 && first !== 0x1f) {
-        throw new ApiError("INVALID_GZIP", "Body is not gzip data");
-      }
-      controller.enqueue(chunk);
-    },
-    flush() {
-      if (seen < 2) throw new ApiError("INVALID_GZIP", "Body is not gzip data");
-    },
-  });
 }
 
 type PrefixVerdict = "ok" | "bad" | "undecided";
@@ -60,15 +20,31 @@ function judgePrefix(prefix: Uint8Array): PrefixVerdict {
   return trimmed.includes('"traceEvents"') ? "ok" : "undecided";
 }
 
+export interface TraceValidationResult {
+  /** Total decompressed size in bytes. */
+  rawBytes: number;
+}
+
 export interface TraceGzipValidator {
   /**
-   * Consume `stream` fully. Resolves iff it is valid gzip, decompresses within the cap and the opening ≤ prefixBytes
+   * Consume `stream` fully. Resolves (with the measured decompressed size) iff it is valid gzip, decompresses within the cap and the opening ≤ prefixBytes
    * look like `{ … "traceEvents" …`. Rejects with `ApiError` (`INVALID_GZIP` | `INVALID_TRACE_JSON` |
    * `DECOMPRESSION_LIMIT_EXCEEDED`) at the earliest point the failure is known, cancelling `stream`.
    * `signal` aborts early (the stream is cancelled and the abort reason is thrown).
    */
-  validate(stream: ReadableStream<Uint8Array>, signal?: AbortSignal): Promise<void>;
+  validate(stream: ReadableStream<Uint8Array>, signal?: AbortSignal): Promise<TraceValidationResult>;
 }
+
+/**
+ * Compressed bytes handed to the decompressor at a time. workerd's `DecompressionStream` applies no backpressure:
+ * a write inflates its whole input at once and settles whether or not anything reads the output, which then waits
+ * inside the stream. Deflate expands at most about 1032 times, so one slice can put at most ~4 MiB there, and
+ * `validate` lets the reader take all of it before writing the next slice.
+ */
+const FEED_SLICE_BYTES = 4096;
+
+const notGzip = () => new ApiError("INVALID_GZIP", "Body is not gzip data");
+const nextTimerTick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 export function createTraceGzipValidator(opts: TraceValidatorOptions = {}): TraceGzipValidator {
   const max = Math.min(opts.maxDecompressedBytes ?? MAX_DECOMPRESSED_BYTES_V1, MAX_DECOMPRESSED_BYTES_V1);
@@ -76,42 +52,102 @@ export function createTraceGzipValidator(opts: TraceValidatorOptions = {}): Trac
 
   return {
     async validate(stream, signal) {
-      const out = stream
-        .pipeThrough(gzipMagicCheck())
-        .pipeThrough(new DecompressionStream("gzip"))
-        .pipeThrough(new ByteLimitTransformStream(max));
-      const reader = out.getReader();
+      const source = stream.getReader();
+      const inflate = new DecompressionStream("gzip");
+      const feeder = inflate.writable.getWriter();
+      const output = inflate.readable.getReader();
+
+      // The first failure wins and stops both loops; whatever the other loop then throws is ignored.
+      let failed = false;
+      let failure: unknown;
+      let aborted = false;
+      const fail = (err: unknown) => {
+        if (failed) return;
+        failed = true;
+        failure = err;
+        source.cancel(err).catch(() => {});
+        feeder.abort(err).catch(() => {});
+        output.cancel(err).catch(() => {});
+      };
       const onAbort = () => {
-        reader.cancel(signal?.reason).catch(() => {});
+        aborted = !failed;
+        fail(signal?.reason);
       };
       signal?.addEventListener("abort", onAbort, { once: true });
+      if (signal?.aborted) onAbort();
 
-      const prefix = new Uint8Array(prefixLimit);
-      let have = 0;
-      let verdict: PrefixVerdict = "undecided";
-      try {
+      let rawBytes = 0;
+      let reads = 0;
+      const prefixCheck: { verdict: PrefixVerdict } = { verdict: "undecided" };
+      /** Read the decompressed output to its end: size cap, then the prefix check on the opening bytes. */
+      const consume = async () => {
+        const prefix = new Uint8Array(prefixLimit);
+        let have = 0;
         for (;;) {
-          if (signal?.aborted) throw signal.reason;
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (verdict === "undecided") {
+          const { done, value } = await output.read();
+          if (done) return;
+          reads++;
+          rawBytes += value.byteLength;
+          if (rawBytes > max) {
+            throw new ApiError(
+              "DECOMPRESSION_LIMIT_EXCEEDED",
+              `This trace is larger than the ${max / (1024 * 1024)} MB limit for uncompressed traces.`,
+            );
+          }
+          if (prefixCheck.verdict === "undecided") {
             const take = Math.min(value.byteLength, prefixLimit - have);
             prefix.set(value.subarray(0, take), have);
             have += take;
-            verdict = judgePrefix(prefix.subarray(0, have));
-            if (verdict === "undecided" && have >= prefixLimit) verdict = "bad";
-            if (verdict === "bad") throw invalidTrace();
+            prefixCheck.verdict = judgePrefix(prefix.subarray(0, have));
+            if (prefixCheck.verdict === "undecided" && have >= prefixLimit) prefixCheck.verdict = "bad";
+            if (prefixCheck.verdict === "bad") throw invalidTrace();
           }
         }
-      } catch (err) {
-        reader.cancel(err).catch(() => {});
-        if (signal?.aborted) throw signal.reason;
-        throw err instanceof ApiError ? err : new ApiError("INVALID_GZIP", "Body is not valid gzip data");
-      } finally {
-        signal?.removeEventListener("abort", onAbort);
+      };
+      /** Resolves once `consume` has taken everything the decompressor has produced so far. */
+      const outputDrained = async () => {
+        // Buffered output is delivered one read per event-loop turn, ahead of timers. So a timer tick during
+        // which no read completed means nothing is left to read until the next write.
+        for (;;) {
+          const before = reads;
+          await nextTimerTick();
+          if (failed || reads === before) return;
+        }
+      };
+      /** Feed the compressed body: gzip magic on the first two bytes, then slice by slice at the reader's pace. */
+      const feed = async () => {
+        let seen = 0;
+        for (;;) {
+          const { done, value } = await source.read();
+          if (failed) return;
+          if (done) break;
+          for (let i = 0; i < value.byteLength && seen < 2; i++, seen++) {
+            if (value[i] !== (seen === 0 ? 0x1f : 0x8b)) throw notGzip();
+          }
+          for (let offset = 0; offset < value.byteLength; offset += FEED_SLICE_BYTES) {
+            await feeder.write(value.subarray(offset, offset + FEED_SLICE_BYTES));
+            await outputDrained();
+            if (failed) return;
+          }
+        }
+        if (seen < 2) throw notGzip();
+        await feeder.close();
+      };
+
+      const consuming = consume().catch(fail);
+      const feeding = feed().catch(fail);
+      await Promise.all([consuming, feeding]);
+      signal?.removeEventListener("abort", onAbort);
+
+      // An abort that arrives after this validation already failed does not replace its verdict.
+      if (aborted) throw failure;
+      if (failed) {
+        throw failure instanceof ApiError
+          ? failure
+          : new ApiError("INVALID_GZIP", "Body is not valid gzip data");
       }
-      if (signal?.aborted) throw signal.reason;
-      if (verdict !== "ok") throw invalidTrace();
+      if (prefixCheck.verdict !== "ok") throw invalidTrace();
+      return { rawBytes };
     },
   };
 }
@@ -123,6 +159,6 @@ function invalidTrace(): ApiError {
 export function validateGzipTraceStream(
   stream: ReadableStream<Uint8Array>,
   opts: TraceValidatorOptions = {},
-): Promise<void> {
+): Promise<TraceValidationResult> {
   return createTraceGzipValidator(opts).validate(stream);
 }
