@@ -43,7 +43,7 @@ management and admin routes, returns `403 FORBIDDEN`. Writes also need an accoun
 a suspended account can still read and download its own traces, but its public links return `404`
 until the suspension is lifted. Download URLs issued before the suspension work until they expire.
 
-## Sign in from the terminal: `viztracer login`
+## Sign in from the terminal: `vizcloud auth login`
 
 A client can get a token without the user copying one by hand. This is the OAuth device flow: the
 client shows a short code, the user approves it in a browser, and the client receives an ordinary

@@ -73,9 +73,9 @@ export const verifications = sqliteTable(
 );
 
 /** Pass as `schema` to Better Auth's `drizzleAdapter` (keys match `usePlural: true`). */
-// Better Auth `deviceAuthorization` plugin (PLAN §14.6): one row per `viztracer login` attempt. Codes are short-lived
-// (10 minutes) and single-use; rows are deleted on redemption, on a poll after expiry/denial, by the cron job, and with
-// the user.
+// Better Auth `deviceAuthorization` plugin (PLAN §14.6): one row per `vizcloud auth login` attempt. Codes are
+// short-lived (10 minutes) and single-use; rows are deleted on redemption, on a poll after expiry/denial, by the cron
+// job, and with the user.
 export const deviceCodes = sqliteTable(
   "device_codes",
   {

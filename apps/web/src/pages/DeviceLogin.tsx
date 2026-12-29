@@ -18,7 +18,7 @@ type Step =
   | { at: "approved" }
   | { at: "denied" };
 
-/** CLI browser login (PLAN §14.6): the signed-in user types the code `viztracer login` printed and approves it. */
+/** CLI browser login (PLAN §14.6): the signed-in user types the code `vizcloud auth login` printed and approves it. */
 export function DeviceLoginPage() {
   usePageTitle("Connect the VizTracer CLI");
   const { me, refresh } = useSession();
@@ -36,8 +36,8 @@ export function DeviceLoginPage() {
       {accountChanged && (
         <Notice tone="warn">
           You signed in to a different account in another tab, so nothing was approved. That code belongs to
-          the other account; to connect the account shown below, run <code>viztracer login</code> again and
-          enter the new code.
+          the other account; to connect the account shown below, run <code>vizcloud auth login</code> again
+          and enter the new code.
         </Notice>
       )}
       {/* Keyed by account: a code entered or reviewed for one account never carries over to another. */}
@@ -76,7 +76,7 @@ function DeviceLogin({
         onAccountMismatch();
       } else if (err instanceof ApiClientError && err.code === "NOT_FOUND") {
         setStep({ at: "enter" });
-        setError("That code was not found or has expired. Run viztracer login again to get a new one.");
+        setError("That code was not found or has expired. Run vizcloud auth login again to get a new one.");
       } else if (err instanceof ApiClientError && err.code === "QUOTA_EXCEEDED") {
         setError("You have the maximum number of access tokens. Delete one in Settings, then approve again.");
       } else {
@@ -131,8 +131,8 @@ function DeviceLogin({
           <p className="text-slate-600">Access lasts 90 days unless you remove it sooner in Settings.</p>
         </div>
         <Notice tone="warn">
-          Only approve if you just ran <code>viztracer login</code> yourself. If someone sent you this code,
-          approving gives them this access to your account.
+          Only approve if you just ran <code>vizcloud auth login</code> yourself. If someone sent you this
+          code, approving gives them this access to your account.
         </Notice>
         {user.status !== "active" && (
           <Notice tone="warn">This account is suspended, so it cannot approve new access.</Notice>
