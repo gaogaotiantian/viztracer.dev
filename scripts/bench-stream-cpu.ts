@@ -14,7 +14,8 @@
 //      --concurrency sends that many uploads of the same body at once; --slow-kib-per-sec throttles the request body
 //      of some or all of them (a slow client); --raw-mib pads the trace with compressible filler up to a raw size.
 //      Together they cover what must hold before a tier's per-file cap is raised (PLAN §14.7): many large uploads in
-//      one 128 MB isolate, uploads that stay open for minutes, and the largest raw size.
+//      one 128 MB isolate, uploads that stay open for minutes, and the largest raw size. (The server does not
+//      decompress an upload; it compares the raw size the gzip trailer declares with the tier's raw cap.)
 //   3. CPU-ms and memory are NOT visible from the client. The script prints the X-Request-Id to find the request in
 //      Workers Logs (or `wrangler tail`) and the exact steps to read the `cpuTime` and `outcome` fields.
 //

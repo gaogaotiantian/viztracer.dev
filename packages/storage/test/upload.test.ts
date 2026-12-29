@@ -3,7 +3,6 @@ import { ApiError, sha256Hex } from "@vt/contracts";
 import {
   bytesToStream,
   corruptGzip,
-  countingStream,
   GZIP_BOMB_EXPANDED_BYTES,
   gunzipText,
   gzip,
@@ -13,15 +12,14 @@ import {
   smallTraceV2,
   utf8,
 } from "@vt/test-fixtures";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   copyObject,
-  createTraceGzipValidator,
+  createTraceInspector,
   deleteKeys,
+  HEAD_BYTES,
   streamValidatedUploadToR2,
-  type TraceGzipValidator,
   UploadCleanupFailed,
-  validateGzipTraceStream,
 } from "../src";
 
 const bucket = env.TRACE_BUCKET;
@@ -35,95 +33,131 @@ async function codeOf(p: Promise<unknown>): Promise<string> {
   return "resolved";
 }
 
-describe("validateGzipTraceStream", () => {
-  it("accepts a trace and tolerates leading whitespace/BOM", async () => {
-    await validateGzipTraceStream(bytesToStream(await gzip(smallTraceV2())));
-    await validateGzipTraceStream(bytesToStream(await gzip(`﻿ \n${smallTraceV2()}`)));
+/** A gzip file holding `data` in one stored (uncompressed) deflate block, after an FEXTRA field of `extraLength`. */
+function storedGzip(data: Uint8Array, extraLength: number): Uint8Array<ArrayBuffer> {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
   });
+  let crc = 0xffffffff;
+  for (const byte of data) crc = (crcTable[(crc ^ byte) & 0xff] ?? 0) ^ (crc >>> 8);
+  crc = (crc ^ 0xffffffff) >>> 0;
+  const out = new Uint8Array(12 + extraLength + 5 + data.byteLength + 8);
+  const view = new DataView(out.buffer);
+  out.set([0x1f, 0x8b, 8, 4, 0, 0, 0, 0, 0, 255]);
+  view.setUint16(10, extraLength, true);
+  let at = 12 + extraLength;
+  out[at] = 1; // final block, stored
+  view.setUint16(at + 1, data.byteLength, true);
+  view.setUint16(at + 3, ~data.byteLength & 0xffff, true);
+  at += 5;
+  out.set(data, at);
+  view.setUint32(at + data.byteLength, crc, true);
+  view.setUint32(at + data.byteLength + 4, data.byteLength, true);
+  return out;
+}
 
-  it("accepts a BOM that arrives split across decompressed chunks", async () => {
-    // A stored (uncompressed) deflate block maps input bytes to output bytes one to one, and the gzip FEXTRA field
-    // pads the header, so the validator's first 4096-byte slice ends after exactly `bomBytes` bytes of the BOM.
-    const crcTable = Array.from({ length: 256 }, (_, n) => {
-      let c = n;
-      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-      return c >>> 0;
-    });
-    const storedGzip = (data: Uint8Array, extraLength: number) => {
-      let crc = 0xffffffff;
-      for (const byte of data) crc = (crcTable[(crc ^ byte) & 0xff] ?? 0) ^ (crc >>> 8);
-      crc = (crc ^ 0xffffffff) >>> 0;
-      const out = new Uint8Array(12 + extraLength + 5 + data.byteLength + 8);
-      const view = new DataView(out.buffer);
-      out.set([0x1f, 0x8b, 8, 4, 0, 0, 0, 0, 0, 255]);
-      view.setUint16(10, extraLength, true);
-      let at = 12 + extraLength;
-      out[at] = 1; // final block, stored
-      view.setUint16(at + 1, data.byteLength, true);
-      view.setUint16(at + 3, ~data.byteLength & 0xffff, true);
-      at += 5;
-      out.set(data, at);
-      view.setUint32(at + data.byteLength, crc, true);
-      view.setUint32(at + data.byteLength + 4, data.byteLength, true);
-      return out;
-    };
-    const trace = new Uint8Array([0xef, 0xbb, 0xbf, ...utf8(smallTraceV2())]);
-    for (const bomBytes of [1, 2]) {
-      const gz = storedGzip(trace, 4096 - 12 - 5 - bomBytes);
-      expect(await validateGzipTraceStream(bytesToStream(gz))).toEqual({ rawBytes: trace.byteLength });
+/** A trace that barely compresses: `rawBytes` of JSON whose payload is pseudo-random base64 characters. */
+function noisyTrace(rawBytes: number, opening = '{"traceEvents":[],"blob":"'): Uint8Array<ArrayBuffer> {
+  const alphabet = utf8("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
+  const head = utf8(opening);
+  const tail = utf8('"}');
+  const out = new Uint8Array(rawBytes);
+  out.set(head, 0);
+  let x = 0x9e3779b9;
+  for (let i = head.byteLength; i < rawBytes - tail.byteLength; i++) {
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    out[i] = alphabet[(x >>> 8) & 63] ?? 65;
+  }
+  out.set(tail, rawBytes - tail.byteLength);
+  return out;
+}
+
+describe("createTraceInspector", () => {
+  /** Push `bytes` in `chunkSize` pieces, then end. */
+  function inspect(
+    bytes: Uint8Array,
+    chunkSize = bytes.byteLength,
+    opts: { maxDecompressedBytes?: number } = {},
+  ) {
+    const inspector = createTraceInspector(opts);
+    try {
+      for (let at = 0; at < bytes.byteLength; at += chunkSize)
+        inspector.push(bytes.subarray(at, at + chunkSize));
+    } catch (err) {
+      return Promise.reject(err);
     }
+    return inspector.end();
+  }
+
+  it("accepts a trace, tolerates leading whitespace/BOM, and reports the size the gzip trailer declares", async () => {
+    const raw = utf8(smallTraceV2()).byteLength;
+    expect(await inspect(await gzip(smallTraceV2()))).toEqual({ rawBytes: raw });
+    expect(await inspect(await gzip(smallTraceV2()), 3)).toEqual({ rawBytes: raw });
+    await inspect(await gzip(`﻿ \n${smallTraceV2()}`));
+    // Longer than the inspected head, in chunks that split the trailer.
+    const big = noisyTrace(300 * 1024);
+    const gz = await gzip(big);
+    expect(gz.byteLength).toBeGreaterThan(4 * HEAD_BYTES);
+    expect(await inspect(gz, 4099)).toEqual({ rawBytes: big.byteLength });
+    expect(await inspect(gz, gz.byteLength - 2)).toEqual({ rawBytes: big.byteLength });
   });
 
   it("maps failures to typed errors", async () => {
-    expect(await codeOf(validateGzipTraceStream(bytesToStream(notGzipBytes())))).toBe("INVALID_GZIP");
-    expect(await codeOf(validateGzipTraceStream(bytesToStream(await corruptGzip())))).toBe("INVALID_GZIP");
-    expect(await codeOf(validateGzipTraceStream(bytesToStream(await nonTraceGzip())))).toBe(
+    expect(await codeOf(inspect(notGzipBytes()))).toBe("INVALID_GZIP");
+    expect(await codeOf(inspect(await corruptGzip()))).toBe("INVALID_GZIP");
+    expect(await codeOf(inspect(new Uint8Array([0x1f, 0x8b, 8, 0])))).toBe("INVALID_GZIP");
+    expect(await codeOf(inspect(await nonTraceGzip()))).toBe("INVALID_TRACE_JSON");
+    expect(await codeOf(inspect(await gzip("")))).toBe("INVALID_TRACE_JSON");
+    expect(await codeOf(inspect(await gzip(`[${" ".repeat(10)}"traceEvents"]`)))).toBe("INVALID_TRACE_JSON");
+    // Longer than the inspected head: damaged inside the head, and not a trace.
+    const gz = await gzip(noisyTrace(300 * 1024));
+    const damaged = gz.slice();
+    damaged.fill(0xff, 600, 700);
+    expect(await codeOf(inspect(damaged, 4096))).toBe("INVALID_GZIP");
+    expect(await codeOf(inspect(await gzip(noisyTrace(300 * 1024, '{"events":[],"blob":"')), 4096))).toBe(
       "INVALID_TRACE_JSON",
     );
-    expect(await codeOf(validateGzipTraceStream(bytesToStream(await gzip(""))))).toBe("INVALID_TRACE_JSON");
-    expect(
-      await codeOf(validateGzipTraceStream(bytesToStream(await gzip(`[${" ".repeat(10)}"traceEvents"]`)))),
-    ).toBe("INVALID_TRACE_JSON");
   });
 
-  it("cuts a gzip bomb off at the cap without reading the whole input", async () => {
+  it("judges a long body from its head, before the rest arrives", async () => {
+    const good = createTraceInspector();
+    const gz = await gzip(noisyTrace(300 * 1024));
+    good.push(gz.subarray(0, HEAD_BYTES + 1));
+    await good.early;
+
+    const bad = createTraceInspector();
+    bad.push((await gzip(noisyTrace(300 * 1024, "not json at all "))).subarray(0, HEAD_BYTES + 1));
+    expect(await codeOf(bad.early)).toBe("INVALID_TRACE_JSON");
+  });
+
+  it("refuses a raw size above the cap from the trailer alone, and trusts the trailer", async () => {
     const bomb = await gzipBombBytes();
-    const { stream, total } = countingStream();
-    const code = await codeOf(validateGzipTraceStream(bytesToStream(bomb, 4096).pipeThrough(stream)));
-    expect(code).toBe("DECOMPRESSION_LIMIT_EXCEEDED");
     expect(GZIP_BOMB_EXPANDED_BYTES).toBeGreaterThan(512 * 1024 * 1024);
-    expect(total()).toBeLessThanOrEqual(bomb.byteLength);
-  }, 60_000);
-
-  // DecompressionStream in workerd accepts input without waiting for its output to be read, so a validator that
-  // writes freely lets the decompressed bytes pile up in memory. Reading the body only as fast as the output is
-  // consumed shows up here as: the cap is hit after a few KiB of the bomb, not after most of it.
-  it("reads the body no faster than the decompressed output is consumed", async () => {
-    const bomb = await gzipBombBytes();
-    expect(bomb.byteLength).toBeGreaterThan(512 * 1024);
-    const { stream, total } = countingStream();
-    const code = await codeOf(
-      validateGzipTraceStream(bytesToStream(bomb, 4096).pipeThrough(stream), {
-        maxDecompressedBytes: 8 * 1024 * 1024,
-      }),
+    expect(await codeOf(inspect(bomb, 64 * 1024))).toBe("DECOMPRESSION_LIMIT_EXCEEDED");
+    const small = await gzip(smallTraceV2());
+    expect(await codeOf(inspect(small, small.byteLength, { maxDecompressedBytes: 100 }))).toBe(
+      "DECOMPRESSION_LIMIT_EXCEEDED",
     );
-    expect(code).toBe("DECOMPRESSION_LIMIT_EXCEEDED");
-    expect(total()).toBeLessThanOrEqual(64 * 1024);
-
-    // The same when the whole bomb arrives as one chunk: count what is written to the decompressor directly.
-    // 64 MiB of output is about 16 slices of 4096 bytes at this bomb's ratio; unpaced, all ~175 are written.
-    const write = vi.spyOn(WritableStreamDefaultWriter.prototype, "write");
-    try {
-      const oneChunk = validateGzipTraceStream(bytesToStream(bomb, bomb.byteLength), {
-        maxDecompressedBytes: 64 * 1024 * 1024,
-      });
-      expect(await codeOf(oneChunk)).toBe("DECOMPRESSION_LIMIT_EXCEEDED");
-      expect(write.mock.calls.length).toBeGreaterThan(8);
-      expect(write.mock.calls.length).toBeLessThanOrEqual(32);
-    } finally {
-      write.mockRestore();
-    }
+    // The body is not decompressed, so the cap binds honest clients only: the same bomb with a smaller declared
+    // size passes. Deliberate (see validate.ts); stored bytes are bounded by the exact compressed size.
+    const forged = bomb.slice();
+    new DataView(forged.buffer).setUint32(forged.byteLength - 4, 1234, true);
+    expect(await inspect(forged, 64 * 1024)).toEqual({ rawBytes: 1234 });
   }, 60_000);
+
+  it("refuses a long body whose head gives no verdict instead of waiting forever", async () => {
+    // A gzip header that is longer than the inspected head: the decompressor produces nothing from it.
+    const gz = storedGzip(utf8(smallTraceV2()), HEAD_BYTES + 1000);
+    expect(await codeOf(inspect(gz, 4096))).toBe("INVALID_TRACE_JSON");
+    // The same file is fine when the header fits.
+    expect(await inspect(storedGzip(utf8(smallTraceV2()), 1000), 4096)).toEqual({
+      rawBytes: utf8(smallTraceV2()).byteLength,
+    });
+  });
 });
 
 describe("streamValidatedUploadToR2", () => {
@@ -220,8 +254,7 @@ describe("streamValidatedUploadToR2", () => {
     // Whole body in one chunk (already "delivered" when put rejects) and in many.
     expect(await attempt(valid, valid.byteLength)).toBe("INTERNAL_ERROR");
     expect(await attempt(valid, 16)).toBe("INTERNAL_ERROR");
-    expect(await attempt(await nonTraceGzip(), 1 << 20)).toBe("INVALID_TRACE_JSON");
-    expect(deleted.length).toBe(3);
+    expect(deleted.length).toBe(2);
 
     // The declared length has arrived but the body is a native stream that is still open when put fails.
     const open = new IdentityTransformStream();
@@ -268,31 +301,13 @@ describe("streamValidatedUploadToR2", () => {
   });
 });
 
-// The body is read in one pass that waits for both the R2 side and the validation side before the next read, so
-// whichever side is slow, only a few chunks may ever be in flight. "Lead" below is how many body bytes have been
-// read ahead of what the slow side has finished with; with the earlier tee() it grew to the whole body.
+// The body is read in one pass that waits for R2 to take each chunk before the next read, so only a few chunks may
+// ever be in flight. "Lead" below is how many body bytes have been read ahead of what R2 has finished with; with
+// the earlier tee() it grew to the whole body.
 describe("streamValidatedUploadToR2 backpressure", () => {
   const CHUNK = 16 * 1024;
   const MAX_LEAD = 4 * CHUNK;
   const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
-
-  /** A valid trace that barely compresses: `rawBytes` of JSON whose payload is pseudo-random base64 characters. */
-  function noisyTrace(rawBytes: number): Uint8Array<ArrayBuffer> {
-    const alphabet = utf8("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
-    const head = utf8('{"traceEvents":[],"blob":"');
-    const tail = utf8('"}');
-    const out = new Uint8Array(rawBytes);
-    out.set(head, 0);
-    let x = 0x9e3779b9;
-    for (let i = head.byteLength; i < rawBytes - tail.byteLength; i++) {
-      x ^= x << 13;
-      x ^= x >>> 17;
-      x ^= x << 5;
-      out[i] = alphabet[(x >>> 8) & 63] ?? 65;
-    }
-    out.set(tail, rawBytes - tail.byteLength);
-    return out;
-  }
 
   /** `bytes` as a body in `CHUNK` pieces that reports how many bytes have been read from it so far. */
   function meteredBody(bytes: Uint8Array) {
@@ -364,41 +379,23 @@ describe("streamValidatedUploadToR2 backpressure", () => {
     expect(maxLead).toBeLessThanOrEqual(MAX_LEAD);
   }, 60_000);
 
-  it("a slow validation side holds back reading the body, and the object is still stored intact", async () => {
-    const raw = noisyTrace(2 * 1024 * 1024);
-    const gz = await gzip(raw);
+  it("a body that is not a trace is refused on its head, without storing the rest", async () => {
+    const gz = await gzip(noisyTrace(2 * 1024 * 1024, '{"events":[],"blob":"'));
     const body = meteredBody(gz);
-    let maxLead = 0;
-    let validated = 0;
-    const real = createTraceGzipValidator();
-    const slowValidator: TraceGzipValidator = {
-      validate(stream, signal) {
-        const slow = new TransformStream<Uint8Array, Uint8Array>({
-          async transform(chunk, controller) {
-            await tick();
-            validated += chunk.byteLength;
-            maxLead = Math.max(maxLead, body.read() - validated);
-            controller.enqueue(chunk);
-          },
-        });
-        return real.validate(stream.pipeThrough(slow), signal);
-      },
-    };
-    const result = await streamValidatedUploadToR2({
-      bucket,
-      body: body.stream,
-      contentLength: gz.byteLength,
-      r2Key: "traces/slow-validation.json.gz",
-      sha256Hex: await sha256Hex(gz),
-      validator: slowValidator,
-    });
-    expect(result.rawBytes).toBe(raw.byteLength);
-    expect(validated).toBe(gz.byteLength);
-    expect(maxLead).toBeLessThanOrEqual(MAX_LEAD);
-    const stored = await bucket.get("traces/slow-validation.json.gz");
-    expect(await sha256Hex(new Uint8Array(await (stored?.arrayBuffer() ?? new ArrayBuffer(0))))).toBe(
-      await sha256Hex(gz),
+    const { bucket: slow, deleted } = fakeBucket();
+    const code = await codeOf(
+      streamValidatedUploadToR2({
+        bucket: slow,
+        body: body.stream,
+        contentLength: gz.byteLength,
+        r2Key: "traces/not-a-trace.json.gz",
+        sha256Hex: await sha256Hex(gz),
+      }),
     );
+    expect(code).toBe("INVALID_TRACE_JSON");
+    expect(body.cancelled()).toBe(true);
+    expect(body.read()).toBeLessThan(gz.byteLength / 2);
+    expect(deleted).toEqual(["traces/not-a-trace.json.gz"]);
   }, 60_000);
 
   it("an R2 failure in the middle of the body stops the upload and cleans up", async () => {
