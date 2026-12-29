@@ -1,4 +1,4 @@
-import { TIER_LIMITS, type TierId } from "@vt/contracts";
+import { SPONSORS_MIN_MONTHLY_CENTS, SPONSORS_URL, TIER_LIMITS, type TierId } from "@vt/contracts";
 import { useOutletContext } from "react-router";
 import type { LayoutContext } from "../components/Layout";
 import { Button, CARD, LinkButton, PageTitle } from "../components/ui";
@@ -20,6 +20,13 @@ const plans = [
     visibility: "Private by default, share by link",
     scrubbing: "Optional privacy scrubbing",
   },
+  {
+    id: "pro",
+    name: "Pro",
+    description: `For GitHub Sponsors at $${SPONSORS_MIN_MONTHLY_CENTS / 100} a month or more. Your traces never expire.`,
+    visibility: "Private by default, share by link",
+    scrubbing: "Optional privacy scrubbing",
+  },
 ] as const satisfies ReadonlyArray<{
   id: TierId;
   name: string;
@@ -36,7 +43,8 @@ export function PlansPage() {
       <header className="mx-auto max-w-2xl space-y-3 text-center">
         <PageTitle className="sm:text-3xl">Plans and limits</PageTitle>
         <p className="text-lg text-slate-600">
-          Share for free, or sign in for larger uploads and private traces.
+          Share for free, sign in for larger uploads and private traces, or sponsor the project to keep your
+          traces for good.
         </p>
       </header>
       <div className="flex flex-wrap justify-center gap-5">
@@ -48,7 +56,7 @@ export function PlansPage() {
               className={`@container flex max-w-md min-w-0 flex-1 basis-72 flex-col overflow-hidden ${CARD}`}
             >
               <div
-                className={`flex flex-col gap-2 p-6 sm:min-h-48 ${id === "free" ? "bg-teal-50" : "bg-slate-50"}`}
+                className={`flex flex-col gap-2 p-6 sm:min-h-48 ${id === "anonymous" ? "bg-slate-50" : "bg-teal-50"}`}
               >
                 <h2 className="text-xl font-semibold tracking-tight">{name}</h2>
                 <p className="mb-3 text-sm leading-relaxed text-slate-600">{description}</p>
@@ -56,6 +64,21 @@ export function PlansPage() {
                   !me?.user && (
                     <LinkButton className="mt-auto w-full" variant="secondary" to="/">
                       Try without an account
+                    </LinkButton>
+                  )
+                ) : id === "pro" ? (
+                  me?.user?.tier === "pro" ? (
+                    <LinkButton className="mt-auto w-full" variant="secondary" to="/settings">
+                      Your plan
+                    </LinkButton>
+                  ) : (
+                    <LinkButton
+                      className="mt-auto w-full"
+                      href={SPONSORS_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Sponsor on GitHub
                     </LinkButton>
                   )
                 ) : me?.user ? (
@@ -85,7 +108,7 @@ export function PlansPage() {
                   <div>
                     <dt>{import.meta.env.STAGING ? "Expiry" : "Retention"}</dt>
                     <dd className="mt-1 text-base font-semibold text-slate-900 @xs:text-lg @sm:text-2xl">
-                      {limits.retentionDays} days
+                      {limits.retentionDays === null ? "Forever" : `${limits.retentionDays} days`}
                     </dd>
                   </div>
                 </dl>
@@ -95,7 +118,9 @@ export function PlansPage() {
                   <li>
                     {limits.maxStoredTraces === null
                       ? "Fixed expiry"
-                      : `Up to ${limits.maxStoredTraces} traces · extendable expiry`}
+                      : limits.retentionDays === null
+                        ? `Up to ${limits.maxStoredTraces} traces · no expiry while you sponsor`
+                        : `Up to ${limits.maxStoredTraces} traces · extendable expiry`}
                   </li>
                   <li>{formatBytes(limits.maxCompressedBytes)} compressed limit</li>
                 </ul>
@@ -108,6 +133,11 @@ export function PlansPage() {
         Trace size is measured before compression. We check both sizes before upload.
         <br />
         Local viewing has no upload limits.
+      </p>
+      <p className="mx-auto max-w-2xl text-center text-sm leading-relaxed text-slate-600">
+        Pro follows your GitHub sponsorship: sign in with GitHub (or connect it in Settings), and Pro turns on
+        within an hour of sponsoring. If the sponsorship ends, the account returns to Free and every trace is
+        kept for another 60 days.
       </p>
     </div>
   );

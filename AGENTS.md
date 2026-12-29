@@ -10,7 +10,11 @@ anything. This file holds the operational rules every coding agent must follow.
 v1.0 prototype = PLAN.md Phase 1 + Phase 2 (`S0` → `S1` → Wave 1 `M1, M2, M3, M5` → `S1.5` →
 Wave 2 `M4, M7` → `S2`), plus Personal Access Tokens for the VizTracer CLI (PLAN §14.5) and CLI
 browser login via the OAuth device flow (PLAN §14.6); the public HTTP reference for both is
-`docs/cli-api.md`. Nothing from Appendix A (Paddle billing, multipart > 32 MiB, ACLs, E2EE) may appear in v1.0 — no dormant fields, tables, error codes or tiers.
+`docs/cli-api.md`. v1.0 also has the Pro tier through GitHub Sponsors (PLAN §14.7): the `entitlements`
+table is the source of truth, `user_profiles.tier` is a cache that only `EntitlementRepo` writes, and
+tier-dependent writes (reservation, restore, expiry) decide in SQL, never from a tier read earlier in
+the request. Nothing else from Appendix A (Paddle billing, multipart > 32 MiB, ACLs, E2EE) may appear
+in v1.0 — no dormant fields, tables, error codes or tiers.
 
 ## Single-owner file map (PLAN.md §11)
 
@@ -29,6 +33,7 @@ supervisor instead of editing.
 | S1.5  | `apps/{api,viewer}/wrangler.jsonc`, `apps/api/src/{index.ts,middleware/security.ts,middleware/requestId.ts}`, minimal `apps/viewer/src/index.ts`          |
 | M4    | `apps/viewer/src/**` (hardening), `apps/viewer/public/embed.{html,js}`                                                                                    |
 | M7    | `apps/web/**` except `apps/web/package.json`                                                                                                              |
+| M8    | `apps/api/src/routes/entitlements.ts`, `apps/api/src/jobs/sponsors-sync.ts`, `apps/api/test/entitlements/**`                                              |
 | S2    | final `apps/api/src/index.ts`, `.github/workflows/ci.yml`, `tests/e2e/**`, `scripts/bench-stream-cpu.ts`                                                  |
 
 Package-local `tsconfig.json`, `vitest.config.ts`, and `test/**` belong to the owner of that
@@ -93,8 +98,13 @@ avoids fetching the pinned commit from GitHub. The VizTracer repo is read-only t
 - Worker binding types (`AppEnv`, `ViewerEnv`) live in `@vt/contracts/env` so browser code never
   pulls in `@cloudflare/workers-types`.
 - Timestamps are Unix epoch milliseconds, except ticket `exp` (seconds).
-- Logs must never contain share tokens, tickets, delete tokens, access tokens (`vt_pat_…`), cookies, or
-  OAuth secrets.
+- Enumerated columns (`tier`, `status`, `state`, `visibility`, …) are plain `TEXT` with no `CHECK`, so a
+  new value never needs a table rebuild. Validate them in code, and never rewrite a value the running
+  build does not know (a rollback must not downgrade accounts on a newer tier).
+- A trace that never expires stores `NEVER_EXPIRES_AT` in `traces.expires_at`; the API sends
+  `expiresAt: null`. Use `expiryFor` / `expiresAtForApi` from `@vt/contracts`, never the raw number.
+- Logs must never contain share tokens, tickets, delete tokens, access tokens (`vt_pat_…`), cookies,
+  OAuth secrets, or the GitHub Sponsors token.
 - A Personal Access Token reaches only the routes in `TOKEN_ROUTE_POLICY`
   (`apps/api/src/middleware/auth.ts`). A new route is closed to tokens until it is listed there; never
   list admin, account, token-management or `/api/auth/*` routes.

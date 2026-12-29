@@ -137,7 +137,8 @@ describe("queryAnalytics30d", () => {
   });
 });
 
-function guardrailHarness(usage: GlobalUsage, stored?: unknown) {
+function guardrailHarness(unpaid: Omit<GlobalUsage, "paidStorageBytes">, stored?: unknown) {
+  const usage: GlobalUsage = { paidStorageBytes: 0, ...unpaid };
   let config: SystemConfigEntry | null = stored === undefined ? null : { value: stored, updatedAt: 0 };
   const clock = fixedClock();
   const svc = createGuardrailService({
@@ -161,6 +162,13 @@ describe("guardrail service", () => {
       true,
     );
     expect(await guardrailHarness({ storageBytes: 0, dailyUploads: 10 }).svc.isUploadBlocked()).toBe(true);
+  });
+
+  it("thresholds never block a paid upload, but force_on blocks everyone", async () => {
+    const over = { storageBytes: 1024 ** 3, dailyUploads: 10 };
+    expect(await guardrailHarness(over).svc.isUploadBlocked({ paid: true })).toBe(false);
+    expect(await guardrailHarness(over).svc.isUploadBlocked({ paid: false })).toBe(true);
+    expect(await guardrailHarness(over, { mode: "force_on" }).svc.isUploadBlocked({ paid: true })).toBe(true);
   });
 
   it("force modes override and stored config overrides env; malformed JSON degrades to auto", async () => {

@@ -8,6 +8,7 @@ import type {
   AuthTokenInfo,
   Clock,
   DeviceCodeRepo,
+  EntitlementRepo,
   GuardrailService,
   ModerationRepo,
   ObservabilitySink,
@@ -43,6 +44,10 @@ export interface AppEnv {
   GUARDRAIL_MAX_STORAGE_GB: string;
   GUARDRAIL_MAX_DAILY_UPLOADS: string;
   ALERT_WEBHOOK_URL?: string;
+  /** Maintainer token that can read its GitHub Sponsors, private ones included. Unset = Sponsors source off. */
+  GITHUB_SPONSORS_TOKEN?: string;
+  /** The maintainer's numeric GitHub ID; a sync whose `viewer` is anyone else is rejected. */
+  GITHUB_SPONSORS_MAINTAINER_ID?: string;
 }
 
 export interface ViewerEnv {
@@ -74,6 +79,7 @@ export interface AppServices {
   moderation: ModerationRepo;
   apiTokens: ApiTokenRepo;
   deviceCodes: DeviceCodeRepo;
+  entitlements: EntitlementRepo;
   tickets: TicketService;
   obs: ObservabilitySink;
   turnstile: TurnstileVerifier;

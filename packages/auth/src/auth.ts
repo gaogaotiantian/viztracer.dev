@@ -82,6 +82,10 @@ export function createAuth(env: AppEnv, opts: CreateAuthOptions = {}) {
     account: {
       // Social sign-in only; no token storage in cookies either.
       storeAccountCookie: false,
+      // "Connect GitHub" in Settings (PLAN §14.7): the GitHub address often differs from the sign-in address. This only
+      // affects the explicit link flow, where the signed-in user proves control of the GitHub account; signing in
+      // still links identities only when the verified email matches. The API restricts linking to GitHub.
+      accountLinking: { allowDifferentEmails: true },
     },
     session: {
       expiresIn: SESSION_MAX_AGE_SECONDS,

@@ -1,6 +1,14 @@
-import type { ApiTokenRepo, DeviceCodeRepo, ModerationRepo, TraceRepo, UserRepo } from "@vt/contracts";
+import type {
+  ApiTokenRepo,
+  DeviceCodeRepo,
+  EntitlementRepo,
+  ModerationRepo,
+  TraceRepo,
+  UserRepo,
+} from "@vt/contracts";
 import { createApiTokenRepo } from "./api-tokens";
 import { createDeviceCodeRepo } from "./device-codes";
+import { createEntitlementRepo } from "./entitlements";
 import { createModerationRepo } from "./moderation";
 import type { RepoOptions } from "./shared";
 import { createTraceRepo } from "./traces";
@@ -12,6 +20,7 @@ export interface Repos {
   moderation: ModerationRepo;
   apiTokens: ApiTokenRepo;
   deviceCodes: DeviceCodeRepo;
+  entitlements: EntitlementRepo;
 }
 
 /**
@@ -25,6 +34,7 @@ export function createRepos(db: D1Database, opts: RepoOptions = {}): Repos {
     moderation: createModerationRepo(db, opts),
     apiTokens: createApiTokenRepo(db),
     deviceCodes: createDeviceCodeRepo(db),
+    entitlements: createEntitlementRepo(db, opts),
   };
 }
 

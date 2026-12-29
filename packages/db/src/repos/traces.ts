@@ -12,6 +12,7 @@ import {
   type GlobalUsage,
   type ListByOwnerResult,
   type ListTracesQuery,
+  normalizeUserTier,
   PENDING_UPLOAD_TTL_MS,
   type PurgeCandidate,
   type QuarantineResult,
@@ -27,15 +28,21 @@ import {
   utcDay,
   utcHour,
   utf8Encode,
+  VisibilitySchema,
 } from "@vt/contracts";
 import {
   chunk,
+  expiryForTierSql,
+  FINITE_TIERS_SQL,
   MAX_IN_PARAMS,
+  normalizedTierSql,
+  PAID_TIERS_SQL,
   placeholders,
   type RepoOptions,
   rowToTrace,
   SCRUB_SET,
   type TraceRow,
+  tierLimitSql,
 } from "./shared";
 
 const UNLIMITED = Number.MAX_SAFE_INTEGER;
@@ -110,11 +117,13 @@ export function createTraceRepo(db: D1Database, opts: RepoOptions = {}): TraceRe
     const res = await q(
       `INSERT INTO traces (${INSERT_COLS})
        SELECT ?1, ?2, ?3, ?4, 'pending', ?5, ?6, ?7, ?8, NULL, ?20, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15
-       WHERE EXISTS (SELECT 1 FROM user_profiles WHERE user_id = ?2 AND status = 'active')
+       WHERE EXISTS (SELECT 1 FROM user_profiles WHERE user_id = ?2 AND status = 'active'
+                       AND ${normalizedTierSql("tier")} = ?21)
          AND COALESCE((SELECT SUM(compressed_bytes) FROM traces WHERE owner_id = ?2 AND state IN ('pending','active')), 0) + ?9 <= ?18
          AND COALESCE((SELECT COUNT(*) FROM traces WHERE owner_id = ?2 AND state IN ('pending','active')), 0) + 1 <= ?19
          AND ${DAILY_CAP_PREDICATE}`,
       ...reserveParams(input, input.ownerId, null, maxBytes, maxCount),
+      input.expectedTier, // ?21: the limits and expiry above were derived from this tier
     ).run();
     if (res.meta.changes === 1) return { ok: true };
     return diagnoseRegistered(input, maxBytes, maxCount);
@@ -125,12 +134,18 @@ export function createTraceRepo(db: D1Database, opts: RepoOptions = {}): TraceRe
     maxBytes: number,
     maxCount: number,
   ): Promise<Extract<ReserveResult, { ok: false }>> {
-    const profile = await q("SELECT status FROM user_profiles WHERE user_id = ?1", input.ownerId).first<{
+    const profile = await q(
+      "SELECT status, tier FROM user_profiles WHERE user_id = ?1",
+      input.ownerId,
+    ).first<{
       status: string;
+      tier: string;
     }>();
-    if (profile?.status === "suspended") return { ok: false, code: "ACCOUNT_SUSPENDED" };
     // A missing profile means the user row is gone / being removed.
     if (!profile || profile.status === "deleting") return { ok: false, code: "ACCOUNT_DELETING" };
+    // Anything but 'active' (including a status this build does not know) is read-only.
+    if (profile.status !== "active") return { ok: false, code: "ACCOUNT_SUSPENDED" };
+    if (normalizeUserTier(profile.tier) !== input.expectedTier) return { ok: false, code: "TIER_CHANGED" };
     const usage = await q(
       "SELECT COALESCE(SUM(compressed_bytes), 0) AS bytes, COUNT(*) AS n FROM traces WHERE owner_id = ?1 AND state IN ('pending','active')",
       input.ownerId,
@@ -158,11 +173,12 @@ export function createTraceRepo(db: D1Database, opts: RepoOptions = {}): TraceRe
     // the owner's cached quota. No window where the upload is counted neither as pending nor in the counter.
     const [cas] = await db.batch<TraceRow>([
       q(
-        "UPDATE traces SET state = 'active', share_token = ?2, updated_at = ?3 WHERE id = ?1 AND state = 'pending' AND created_at > ?4 RETURNING *",
+        "UPDATE traces SET state = 'active', share_token = ?2, updated_at = ?3, raw_bytes = ?5 WHERE id = ?1 AND state = 'pending' AND created_at > ?4 RETURNING *",
         input.id,
         input.shareToken,
         input.now,
         input.now - PENDING_UPLOAD_TTL_MS,
+        input.rawBytes ?? null,
       ),
       q(
         `INSERT INTO daily_upload_counters (actor_key, utc_day, count)
@@ -204,8 +220,8 @@ export function createTraceRepo(db: D1Database, opts: RepoOptions = {}): TraceRe
     const r = await q(
       `SELECT * FROM traces WHERE share_token = ?1 AND state = 'active' AND visibility = 'unlisted_link'
          AND expires_at > ?2
-         AND NOT EXISTS (
-           SELECT 1 FROM user_profiles p WHERE p.user_id = traces.owner_id AND p.status = 'suspended')`,
+         AND (owner_id IS NULL OR EXISTS (
+           SELECT 1 FROM user_profiles p WHERE p.user_id = traces.owner_id AND p.status = 'active'))`,
       shareToken,
       now,
     ).first<TraceRow>();
@@ -269,29 +285,61 @@ export function createTraceRepo(db: D1Database, opts: RepoOptions = {}): TraceRe
     };
   }
 
-  async function updateOwned(ownerId: string, id: string, patch: UpdateOwnedInput, now: number) {
-    const r = await q(
-      `UPDATE traces SET
-         title = COALESCE(?3, title),
+  // Metadata edits shared by `updateOwned` and `extendExpiryOwned`; binds ?1..?8.
+  const PATCH_SET = `title = COALESCE(?3, title),
          description = COALESCE(?4, description),
          tags_json = COALESCE(?5, tags_json),
          visibility = COALESCE(?6, visibility),
          share_token = CASE ?6 WHEN 'private' THEN NULL WHEN 'unlisted_link' THEN COALESCE(share_token, ?7) ELSE share_token END,
-         expires_at = MAX(expires_at, COALESCE(?8, expires_at)),
-         updated_at = ?9
-       WHERE id = ?1 AND owner_id = ?2 AND state = 'active' AND expires_at > ?9
-       RETURNING *`,
-      id,
-      ownerId,
-      patch.title ?? null,
-      patch.description ?? null,
-      patch.tags ? JSON.stringify(patch.tags) : null,
-      patch.visibility ?? null,
-      patch.visibility === "unlisted_link" ? mintToken() : null,
-      patch.extendExpiryTo ?? null,
-      now,
+         updated_at = ?8`;
+  // A visibility written by a newer build is never overwritten (and such a row could not be returned anyway).
+  const KNOWN_VISIBILITY = `visibility IN (${VisibilitySchema.options.map((v) => `'${v}'`).join(", ")})`;
+  const PATCH_WHERE = `id = ?1 AND owner_id = ?2 AND state = 'active' AND expires_at > ?8 AND ${KNOWN_VISIBILITY}`;
+  const patchParams = (ownerId: string, id: string, patch: UpdateOwnedInput, now: number) => [
+    id,
+    ownerId,
+    patch.title ?? null,
+    patch.description ?? null,
+    patch.tags ? JSON.stringify(patch.tags) : null,
+    patch.visibility ?? null,
+    patch.visibility === "unlisted_link" ? mintToken() : null,
+    now,
+  ];
+
+  async function updateOwned(ownerId: string, id: string, patch: UpdateOwnedInput, now: number) {
+    const r = await q(
+      `UPDATE traces SET ${PATCH_SET} WHERE ${PATCH_WHERE} RETURNING *`,
+      ...patchParams(ownerId, id, patch, now),
     ).first<TraceRow>();
     return r ? rowToTrace(r) : null;
+  }
+
+  async function extendExpiryOwned(ownerId: string, id: string, patch: UpdateOwnedInput, now: number) {
+    // One statement: the owner's tier is read here, not taken from the request, so a tier change cannot be raced.
+    // Live usage is counted exactly as the upload reservation counts it (pending + active). On a tier whose traces
+    // never expire the quota test is skipped and the expiry is already the maximum.
+    const OWNER_TIER = "(SELECT tier FROM user_profiles WHERE user_id = ?2)";
+    const LIVE = "FROM traces o WHERE o.owner_id = ?2 AND o.state IN ('pending','active')";
+    const r = await q(
+      `UPDATE traces SET expires_at = MAX(expires_at, ${expiryForTierSql(OWNER_TIER, "?8")}), ${PATCH_SET}
+       WHERE ${PATCH_WHERE}
+         AND (${normalizedTierSql(OWNER_TIER)} NOT IN (${FINITE_TIERS_SQL})
+              OR ((SELECT COUNT(*) ${LIVE}) <= ${tierLimitSql(OWNER_TIER, "maxStoredTraces", UNLIMITED)}
+                  AND (SELECT COALESCE(SUM(o.compressed_bytes), 0) ${LIVE})
+                      <= ${tierLimitSql(OWNER_TIER, "maxTotalBytes", UNLIMITED)}))
+       RETURNING *`,
+      ...patchParams(ownerId, id, patch, now),
+    ).first<TraceRow>();
+    if (r) return rowToTrace(r);
+    // Nothing changed: tell "over quota" apart from "no such trace".
+    const editable = await q(
+      `SELECT 1 AS found FROM traces
+       WHERE id = ?1 AND owner_id = ?2 AND state = 'active' AND expires_at > ?3 AND ${KNOWN_VISIBILITY}`,
+      id,
+      ownerId,
+      now,
+    ).first<{ found: number }>();
+    return editable ? "quota_exceeded" : null;
   }
 
   async function rotateShareToken(ownerId: string, id: string, now: number) {
@@ -382,7 +430,6 @@ export function createTraceRepo(db: D1Database, opts: RepoOptions = {}): TraceRe
     id: string;
     newR2Key: string;
     now: number;
-    expiresAt: number;
   }): Promise<RestoreResult> {
     const row = await findById(input.id);
     if (!row) return { ok: false, reason: "not_found" };
@@ -394,14 +441,16 @@ export function createTraceRepo(db: D1Database, opts: RepoOptions = {}): TraceRe
     if (owner?.status !== "active") return { ok: false, reason: "owner_unavailable" };
     const results = await db.batch<TraceRow>([
       q(
-        `UPDATE traces SET state = 'active', visibility = 'private', share_token = NULL, r2_key = ?3, expires_at = ?4,
+        // The expiry is decided here, from the owner's tier at this moment, so a concurrent downgrade cannot leave
+        // a never-expiring trace on a Free account.
+        `UPDATE traces SET state = 'active', visibility = 'private', share_token = NULL, r2_key = ?3,
+           expires_at = ${expiryForTierSql("(SELECT tier FROM user_profiles WHERE user_id = ?5)", "?2")},
            quarantined_at = NULL, quarantine_reason = NULL, updated_at = ?2
-         WHERE id = ?1 AND state = 'quarantined' AND r2_key = ?5 AND owner_id = ?6
-           AND EXISTS (SELECT 1 FROM user_profiles WHERE user_id = ?6 AND status = 'active') RETURNING *`,
+         WHERE id = ?1 AND state = 'quarantined' AND r2_key = ?4 AND owner_id = ?5
+           AND EXISTS (SELECT 1 FROM user_profiles WHERE user_id = ?5 AND status = 'active') RETURNING *`,
         input.id,
         input.now,
         input.newR2Key,
-        input.expiresAt,
         row.r2Key,
         row.ownerId,
       ),
@@ -555,17 +604,27 @@ export function createTraceRepo(db: D1Database, opts: RepoOptions = {}): TraceRe
   }
 
   async function getGlobalUsage(day: string): Promise<GlobalUsage> {
-    const [s, d] = await db.batch<{ v: number }>([
+    // Paid (Pro) usage is quota-capped and paid for, so it does not count against the guardrail (PLAN §14.7).
+    const PAID_USERS = `SELECT user_id FROM user_profiles WHERE tier IN (${PAID_TIERS_SQL})`;
+    const [s, d] = await db.batch<{ v: number; paid?: number }>([
       q(
-        "SELECT COALESCE(SUM(compressed_bytes), 0) AS v FROM traces WHERE state IN ('pending','active','quarantined')",
+        `SELECT COALESCE(SUM(CASE WHEN owner_id IN (${PAID_USERS}) THEN 0 ELSE compressed_bytes END), 0) AS v,
+                COALESCE(SUM(CASE WHEN owner_id IN (${PAID_USERS}) THEN compressed_bytes ELSE 0 END), 0) AS paid
+         FROM traces WHERE state IN ('pending','active','quarantined')`,
       ),
       q(
-        `SELECT COALESCE((SELECT SUM(count) FROM daily_upload_counters WHERE utc_day = ?1), 0)
-              + (SELECT COUNT(*) FROM traces WHERE state = 'pending') AS v`,
+        `SELECT COALESCE((SELECT SUM(count) FROM daily_upload_counters WHERE utc_day = ?1
+                            AND actor_key NOT IN (SELECT 'u:' || user_id FROM user_profiles WHERE tier IN (${PAID_TIERS_SQL}))), 0)
+              + (SELECT COUNT(*) FROM traces WHERE state = 'pending'
+                   AND (owner_id IS NULL OR owner_id NOT IN (${PAID_USERS}))) AS v`,
         day,
       ),
     ]);
-    return { storageBytes: s?.results[0]?.v ?? 0, dailyUploads: d?.results[0]?.v ?? 0 };
+    return {
+      storageBytes: s?.results[0]?.v ?? 0,
+      dailyUploads: d?.results[0]?.v ?? 0,
+      paidStorageBytes: s?.results[0]?.paid ?? 0,
+    };
   }
 
   return {
@@ -578,6 +637,7 @@ export function createTraceRepo(db: D1Database, opts: RepoOptions = {}): TraceRe
     findPublicByShareToken,
     listByOwner,
     updateOwned,
+    extendExpiryOwned,
     rotateShareToken,
     softDeleteTrace,
     markPurgedBatch,

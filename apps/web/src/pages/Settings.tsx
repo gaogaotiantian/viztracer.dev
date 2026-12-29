@@ -1,9 +1,21 @@
-import { ApiClientError } from "@vt/contracts";
-import { useCallback, useState } from "react";
-import { useNavigate } from "react-router";
+import { ApiClientError, SPONSORS_MIN_MONTHLY_CENTS, SPONSORS_URL, type UserProfile } from "@vt/contracts";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router";
 import { AccessTokens } from "../components/AccessTokens";
-import { Button, Card, ErrorText, FIELD, Modal, Notice, PageTitle, SectionTitle } from "../components/ui";
+import {
+  Button,
+  Card,
+  ErrorText,
+  FIELD,
+  Modal,
+  Notice,
+  PageTitle,
+  SectionTitle,
+  textLink,
+} from "../components/ui";
 import { api, errorMessage } from "../lib/api";
+import { connectGithub, GITHUB_LINK_PARAM } from "../lib/auth";
+import { formatDate } from "../lib/format";
 import { useSession } from "../lib/session";
 
 export function SettingsPage() {
@@ -31,9 +43,7 @@ export function SettingsPage() {
         <div className="min-w-0 flex-1 text-sm [overflow-wrap:anywhere]">
           <div className="font-medium">{user.name}</div>
           <div className="text-slate-600">{user.email}</div>
-          <div className="text-xs text-slate-500">
-            Tier: {user.tier} · Status: {user.status}
-          </div>
+          <div className="text-xs text-slate-500">Status: {user.status}</div>
         </div>
       </Card>
       {accountChanged && (
@@ -42,7 +52,8 @@ export function SettingsPage() {
           above before continuing.
         </Notice>
       )}
-      {/* Both sections are keyed by account, so nothing typed or shown for one account carries over to another. */}
+      {/* These sections are keyed by account, so nothing typed or shown for one account carries over to another. */}
+      <Plan key={`plan-${user.id}`} user={user} onChanged={refresh} onAccountMismatch={onAccountMismatch} />
       <AccessTokens
         key={`tokens-${user.id}`}
         userId={user.id}
@@ -57,6 +68,128 @@ export function SettingsPage() {
         onAccountMismatch={onAccountMismatch}
       />
     </div>
+  );
+}
+
+const PLAN_SOURCE: Record<NonNullable<UserProfile["tierSource"]>, string> = {
+  github_sponsors: "through GitHub Sponsors",
+  manual: "granted by viztracer.dev",
+};
+
+/** The account's plan, and the two steps to Pro: a connected GitHub account and a sponsorship (PLAN §14.7). */
+function Plan({
+  user,
+  onChanged,
+  onAccountMismatch,
+}: {
+  user: UserProfile;
+  onChanged(): Promise<unknown>;
+  onAccountMismatch(): void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<string | null>(null);
+
+  async function run(fn: () => Promise<void>) {
+    setBusy(true);
+    setError(null);
+    setResult(null);
+    try {
+      await fn();
+    } catch (err) {
+      if (err instanceof ApiClientError && err.details?.reason === "account_mismatch") onAccountMismatch();
+      else setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const check = () =>
+    run(async () => {
+      const r = await api.refreshEntitlements();
+      await onChanged();
+      setResult(
+        r.status === "unavailable"
+          ? "Sponsorships can't be checked right now. Pro turns on by itself once they can."
+          : r.tier === "pro"
+            ? "Your sponsorship is confirmed. You're on Pro."
+            : r.status === "throttled"
+              ? "Sponsorships were checked a moment ago and yours wasn't found. Try again in a minute."
+              : `No sponsorship of $${SPONSORS_MIN_MONTHLY_CENTS / 100} a month or more was found for your GitHub account. A new sponsorship can take a few minutes to appear.`,
+      );
+    });
+  const connect = () => run(() => connectGithub(user.id, "/settings"));
+
+  // Back from GitHub after "Connect GitHub": look for the sponsorship straight away, or say that linking failed.
+  const [params, setParams] = useSearchParams();
+  const outcome = params.get(GITHUB_LINK_PARAM);
+  const handled = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per return from GitHub, guarded by `handled`
+  useEffect(() => {
+    if (outcome === null || handled.current) return;
+    handled.current = true;
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete(GITHUB_LINK_PARAM);
+        next.delete("error");
+        return next;
+      },
+      { replace: true },
+    );
+    if (outcome === "connected" && user.githubLinked && user.tier !== "pro") void check();
+    else if (outcome === "failed") {
+      setError(
+        "GitHub could not be connected. That GitHub account may already belong to another viztracer.dev account.",
+      );
+    }
+  }, [outcome]);
+
+  return (
+    <Card className="space-y-2" data-testid="plan">
+      <SectionTitle>Plan</SectionTitle>
+      <p className="text-sm">
+        <strong>{user.tier === "pro" ? "Pro" : "Free"}</strong>
+        {user.tier === "pro" && user.tierSource ? ` · ${PLAN_SOURCE[user.tierSource]}` : ""}
+        {user.tier === "pro" && user.tierVerifiedAt !== null
+          ? ` · last confirmed ${formatDate(user.tierVerifiedAt)}`
+          : ""}
+      </p>
+      {user.tier === "pro" ? (
+        <p className="text-sm text-slate-600">
+          Your traces never expire while you are on Pro. If it ends, the account returns to Free and every
+          trace is kept for another 60 days.
+        </p>
+      ) : (
+        <p className="text-sm text-slate-600">
+          <a href={SPONSORS_URL} target="_blank" rel="noopener noreferrer" className={textLink}>
+            Sponsor VizTracer on GitHub
+          </a>{" "}
+          at ${SPONSORS_MIN_MONTHLY_CENTS / 100} a month or more to get Pro: your traces never expire.{" "}
+          {user.githubLinked
+            ? "Pro turns on within an hour of sponsoring, or check now."
+            : "Connect the GitHub account you sponsor with so we can find the sponsorship."}
+        </p>
+      )}
+      {user.tier !== "pro" && (
+        <div className="flex flex-wrap gap-2">
+          {user.githubLinked ? (
+            <Button variant="secondary" disabled={busy} onClick={() => void check()} data-testid="check-pro">
+              I've sponsored — check now
+            </Button>
+          ) : (
+            <Button variant="secondary" disabled={busy} onClick={() => void connect()}>
+              Connect GitHub
+            </Button>
+          )}
+        </div>
+      )}
+      <ErrorText>{error}</ErrorText>
+      {result && (
+        <p role="status" className="text-sm text-slate-700">
+          {result}
+        </p>
+      )}
+    </Card>
   );
 }
 

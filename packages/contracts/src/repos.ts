@@ -1,9 +1,10 @@
 import { buildShareUrl } from "./http";
-import type { TierLimits } from "./limits";
+import { expiresAtForApi, type TierLimits, type UserTier } from "./limits";
 import type {
   AbuseReportView,
   ApiTokenScope,
   ApiTokenView,
+  EntitlementView,
   ListTracesQuery,
   PublicTraceMeta,
   ReportReason,
@@ -38,10 +39,13 @@ export interface TraceRecord {
   shareToken: string | null;
   anonDeleteHash: string | null;
   compressedBytes: number;
+  /** Uncompressed size measured while storing; null for rows stored before it was recorded. */
+  rawBytes: number | null;
   sha256: string;
   hasSourceCode: boolean;
   isScrubbed: boolean;
   summary: TraceSummaryMeta;
+  /** `NEVER_EXPIRES_AT` while the owner is Pro. */
   expiresAt: number;
   quarantinedAt: number | null;
   quarantineReason: string | null;
@@ -65,7 +69,7 @@ export function toTraceItem(rec: TraceRecord, appOrigin: string): TraceItem {
     hasSourceCode: rec.hasSourceCode,
     isScrubbed: rec.isScrubbed,
     summary: rec.summary,
-    expiresAt: rec.expiresAt,
+    expiresAt: expiresAtForApi(rec.expiresAt),
     createdAt: rec.createdAt,
     updatedAt: rec.updatedAt,
   };
@@ -80,7 +84,7 @@ export function toPublicTraceMeta(rec: TraceRecord): PublicTraceMeta {
     compressedBytes: rec.compressedBytes,
     hasSourceCode: rec.hasSourceCode,
     summary: rec.summary,
-    expiresAt: rec.expiresAt,
+    expiresAt: expiresAtForApi(rec.expiresAt),
     createdAt: rec.createdAt,
     hasDeleteToken: rec.ownerId === null && rec.anonDeleteHash !== null,
   };
@@ -114,6 +118,11 @@ export interface ReserveBase {
 
 export interface ReserveRegisteredInput extends ReserveBase {
   ownerId: string;
+  /**
+   * The tier `limits` and `expiresAt` were derived from. The reservation only succeeds while the profile still has
+   * it; otherwise `TIER_CHANGED`, and the caller must redo its limit decisions with the fresh tier.
+   */
+  expectedTier: UserTier;
 }
 
 export interface ReserveAnonymousInput extends ReserveBase {
@@ -121,7 +130,13 @@ export interface ReserveAnonymousInput extends ReserveBase {
   anonDeleteHash: string;
 }
 
-export type ReserveFailureCode = "ACCOUNT_SUSPENDED" | "ACCOUNT_DELETING" | "QUOTA_EXCEEDED" | "RATE_LIMITED";
+export type ReserveFailureCode =
+  | "ACCOUNT_SUSPENDED"
+  | "ACCOUNT_DELETING"
+  | "QUOTA_EXCEEDED"
+  | "RATE_LIMITED"
+  /** Internal, never sent to clients: the owner's tier is no longer `expectedTier`. */
+  | "TIER_CHANGED";
 export type ReserveResult =
   | { ok: true }
   | { ok: false; code: "QUOTA_EXCEEDED"; limit: "traces" | "storage"; used: number; max: number }
@@ -133,6 +148,8 @@ export interface ActivatePendingInput {
   shareToken: string | null;
   utcDay: string;
   now: number;
+  /** Measured uncompressed size, when the upload stream reports it. */
+  rawBytes?: number | null;
 }
 export type ActivateResult = { ok: true; trace: TraceRecord } | { ok: false };
 
@@ -148,8 +165,6 @@ export interface UpdateOwnedInput {
   description?: string;
   tags?: string[];
   visibility?: Visibility;
-  /** New expiry candidate (`now + retention`); applied as `MAX(expires_at, value)` — never shortens. */
-  extendExpiryTo?: number;
 }
 
 /** What a soft delete / expiry / takedown removed, so the caller can `R2.delete(r2Key)` and then `markPurgedBatch`. */
@@ -173,11 +188,14 @@ export type RestoreResult =
   | { ok: true; trace: TraceRecord; oldR2Key: string }
   | { ok: false; reason: "not_found" | "not_quarantined" | "no_owner" | "owner_unavailable" };
 
+/** Usage that counts against the Upload Cost Guardrail: everything not owned by a paid (Pro) account (PLAN §14.7). */
 export interface GlobalUsage {
-  /** SUM(compressed_bytes) of traces whose R2 object may exist (pending + active + quarantined). */
+  /** SUM(compressed_bytes) of unpaid traces whose R2 object may exist (pending + active + quarantined). */
   storageBytes: number;
-  /** Uploads counted for `utcDay`: SUM(daily_upload_counters.count) + pending reservations. */
+  /** Unpaid uploads counted for `utcDay`: SUM(daily_upload_counters.count) + pending reservations. */
   dailyUploads: number;
+  /** The same storage sum for traces owned by paid accounts (reported only). */
+  paidStorageBytes: number;
 }
 
 export interface QuotaDriftEntry {
@@ -210,6 +228,16 @@ export interface TraceRepo {
   listByOwner(ownerId: string, query: ListTracesQuery, now: number): Promise<ListByOwnerResult>;
   /** Patch metadata; handles share-token mint/clear on visibility change. Null if not an active owned trace. */
   updateOwned(ownerId: string, id: string, patch: UpdateOwnedInput, now: number): Promise<TraceRecord | null>;
+  /**
+   * One conditional UPDATE: extends the expiry only while the owner is within quota, so an account over its limits
+   * (e.g. after a downgrade) cannot keep everything alive by extending. Null if not an active owned trace.
+   */
+  extendExpiryOwned(
+    ownerId: string,
+    id: string,
+    patch: UpdateOwnedInput,
+    now: number,
+  ): Promise<TraceRecord | "quota_exceeded" | null>;
   /** New 128-bit token for an active `unlisted_link` trace; null if not found / not unlisted. */
   rotateShareToken(ownerId: string, id: string, now: number): Promise<TraceRecord | null>;
 
@@ -238,15 +266,11 @@ export interface TraceRepo {
     now: number;
   }): Promise<QuarantineResult>;
   /**
-   * `quarantined → active` with `visibility='private'`, no share token, fresh `expiresAt`, owner quota + back.
+   * `quarantined → active` with `visibility='private'`, no share token, owner quota + back. The new expiry is
+   * computed in SQL from the owner's tier at that moment (never expires for Pro, else Free retention).
    * Rejects ownerless traces (anonymous, or owner account deleted → `no_owner`) and owners not `active` (`owner_unavailable`).
    */
-  restoreQuarantinedTrace(input: {
-    id: string;
-    newR2Key: string;
-    now: number;
-    expiresAt: number;
-  }): Promise<RestoreResult>;
+  restoreQuarantinedTrace(input: { id: string; newR2Key: string; now: number }): Promise<RestoreResult>;
 
   // ----- Cron (PLAN §13.2D); every list is LIMIT-bounded (default 50) -----
   /** Step 1a: pending rows older than PENDING_UPLOAD_TTL_MS plus a 5-minute reap grace. Caller R2.delete()s then calls reap. */
@@ -289,7 +313,7 @@ export interface UserProfileWithUsage {
 export interface AdminRollups {
   users: { total: number; new24h: number; new7d: number; new30d: number };
   traces: { active: number; pending: number; quarantined: number; pendingPurge: number };
-  storage: { totalBytes: number; anonBytes: number; registeredBytes: number };
+  storage: { totalBytes: number; anonBytes: number; registeredBytes: number; proBytes: number };
   topUsers: { userId: string; email: string; usedBytes: number; traceCount: number; status: UserStatus }[];
 }
 
@@ -299,7 +323,7 @@ export interface UserRepo {
   /** Joins `users` + `user_profiles`; `isAdmin` is supplied by the caller (ADMIN_USER_IDS). Null if no such user. */
   getProfileWithUsage(
     userId: string,
-    opts: { utcDay: string; isAdmin: boolean },
+    opts: { utcDay: string; isAdmin: boolean; now?: number },
   ): Promise<UserProfileWithUsage | null>;
   /** active ↔ suspended only; never changes a `deleting` account. Returns whether a row changed. */
   setStatus(userId: string, status: Exclude<UserStatus, "deleting">, now: number): Promise<boolean>;
@@ -401,6 +425,94 @@ export interface DeviceCodeRepo {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// EntitlementRepo — what grants a tier (PLAN §14.7). `user_profiles.tier` is a cache derived from these rows.
+// Every method that changes a row recomputes the affected tiers and trace expiries in the SAME D1 batch.
+// ---------------------------------------------------------------------------------------------------------------
+
+/** An `entitlements` row. Name columns are plain strings: a newer build may have written values this one ignores. */
+export interface EntitlementRecord {
+  id: string;
+  userId: string;
+  source: string;
+  tier: string;
+  externalId: string | null;
+  status: string;
+  currentPeriodEnd: number | null;
+  lastVerifiedAt: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export function toEntitlementView(rec: EntitlementRecord): EntitlementView {
+  return {
+    id: rec.id,
+    source: rec.source,
+    tier: rec.tier,
+    status: rec.status,
+    currentPeriodEnd: rec.currentPeriodEnd,
+    lastVerifiedAt: rec.lastVerifiedAt,
+    createdAt: rec.createdAt,
+  };
+}
+
+/** One qualifying GitHub sponsorship seen by a sync. Both ids come from GitHub. */
+export interface ConfirmedSponsorship {
+  /** Numeric GitHub user ID, as stored in `accounts.account_id`. */
+  githubUserId: string;
+  /** Sponsorship node ID (`entitlements.external_id`). */
+  sponsorshipId: string;
+}
+
+export interface EntitlementRepairResult {
+  /** Manual grants past their end and Sponsors grants unconfirmed for too long. */
+  ended: number;
+  /** Profiles whose cached tier was wrong. */
+  tierChanges: number;
+  /** Traces whose expiry was corrected (un-expired for Pro, 60 days after a downgrade). */
+  tracesAdjusted: number;
+}
+
+export interface EntitlementRepo {
+  /**
+   * Confirm sponsorships: for each one whose GitHub account is linked to a user, upsert the `github_sponsors` row
+   * (owner resolved from `accounts` inside the statement, `last_verified_at` only moves forward). Never ends a row;
+   * revocation is by age, in {@link repair}. Returns how many matched a user.
+   */
+  confirmSponsorships(sponsorships: ConfirmedSponsorship[], clock: () => number): Promise<number>;
+  /** Admin grant, with its audit row. Null if the user has no profile. */
+  grantManual(input: {
+    userId: string;
+    tier: UserTier;
+    expiresAt: number | null;
+    adminId: string;
+    reason: string;
+    now: number;
+  }): Promise<EntitlementRecord | null>;
+  /** End an active `manual` grant, with its audit row. Null if there is no such active manual grant. */
+  revokeManual(input: {
+    id: string;
+    adminId: string;
+    reason: string;
+    now: number;
+  }): Promise<EntitlementRecord | null>;
+  /** Newest first. */
+  listByUser(userId: string): Promise<EntitlementRecord[]>;
+  /** The cached tier (normalised), or null if the user has no profile. */
+  getTier(userId: string): Promise<UserTier | null>;
+  /**
+   * Hourly repair, independent of GitHub: end overdue grants, fix every cached tier that disagrees with its effective
+   * entitlements, and fix trace expiries. Idempotent.
+   */
+  repair(now: number): Promise<EntitlementRepairResult>;
+  countActive(source: string): Promise<number>;
+  /**
+   * Atomic throttle for the Sponsors sync: true (and the stamp moves to `now`) only if the last acquisition was at
+   * least `minIntervalMs` ago.
+   */
+  tryAcquireSync(now: number, minIntervalMs: number): Promise<boolean>;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // ModerationRepo
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -411,7 +523,9 @@ export type AuditAction =
   | "dismiss_report"
   | "suspend_user"
   | "unsuspend_user"
-  | "guardrail_update";
+  | "guardrail_update"
+  | "grant_entitlement"
+  | "revoke_entitlement";
 
 export interface AuditLogEntry {
   id: string;
@@ -440,7 +554,12 @@ export interface SystemConfigEntry {
 }
 
 /** Well-known `system_config` keys. */
-export const SYSTEM_CONFIG_KEYS = { guardrail: "guardrail", lastReconcile: "last_reconcile" } as const;
+export const SYSTEM_CONFIG_KEYS = {
+  guardrail: "guardrail",
+  lastReconcile: "last_reconcile",
+  /** Throttle stamp of the GitHub Sponsors sync (PLAN §14.7). */
+  sponsorsSync: "sponsors_sync",
+} as const;
 
 export interface ModerationRepo {
   isHashBlocked(sha256: string): Promise<boolean>;

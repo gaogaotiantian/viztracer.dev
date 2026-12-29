@@ -10,9 +10,10 @@ import {
 } from "@vt/contracts";
 import type { AppEnv, AppServices } from "@vt/contracts/env";
 import { deleteKeys } from "@vt/storage";
+import { runSponsorsSync, type SponsorsEnv, type SponsorsSyncResult } from "./sponsors-sync";
 
 export type ReconcileServices = Pick<AppServices, "traces" | "moderation" | "obs" | "now"> &
-  Partial<Pick<AppServices, "deviceCodes">>;
+  Partial<Pick<AppServices, "deviceCodes" | "entitlements">>;
 
 export interface ReconcileOptions {
   /** Max 50-row batches per step (default 20 → ≤ 1,000 rows/step/run; the rest is picked up next hour). */
@@ -36,6 +37,9 @@ export interface ReconcileReport {
   prunedHourlyCounters: number;
   /** Abandoned CLI login codes (PLAN §14.6). */
   prunedDeviceCodes: number;
+  /** GitHub Sponsors sync and the entitlement repair (PLAN §14.7). */
+  sponsors: SponsorsSyncResult;
+  entitlements: { ended: number; tierChanges: number; tracesAdjusted: number };
   orphans: { scanned: number; unknown: number; sample: string[]; truncated: boolean };
   quotaDrift: { count: number; sample: { userId: string; cachedBytes: number; actualBytes: number }[] };
   /** Steps that threw or hit their per-run cap. */
@@ -47,7 +51,7 @@ const ORPHAN_PREFIXES = ["anon/", "traces/", "quarantine/"] as const;
 const KNOWN_KEYS_CHUNK = 90;
 
 export async function runReconcile(
-  env: Pick<AppEnv, "TRACE_BUCKET" | "ALERT_WEBHOOK_URL">,
+  env: Pick<AppEnv, "TRACE_BUCKET" | "ALERT_WEBHOOK_URL"> & SponsorsEnv,
   services: ReconcileServices,
   opts: ReconcileOptions = {},
 ): Promise<ReconcileReport> {
@@ -66,6 +70,8 @@ export async function runReconcile(
     prunedDailyCounters: 0,
     prunedHourlyCounters: 0,
     prunedDeviceCodes: 0,
+    sponsors: { status: "off" },
+    entitlements: { ended: 0, tierChanges: 0, tracesAdjusted: 0 },
     orphans: { scanned: 0, unknown: 0, sample: [], truncated: false },
     quotaDrift: { count: 0, sample: [] },
     errors: [],
@@ -94,6 +100,38 @@ export async function runReconcile(
     for (const row of rows) if (await deleteKeys(bucket, [row.r2Key])) done.push(row);
     return done;
   };
+
+  // 0. Pro entitlements (PLAN §14.7), before any expiry work. The sync only confirms sponsorships; the repair ends
+  //    overdue grants and fixes cached tiers and trace expiries, and runs even when GitHub or its token is unavailable.
+  const entitlements = services.entitlements;
+  if (entitlements) {
+    await step("sponsors_sync", async () => {
+      const activeBefore = await entitlements.countActive("github_sponsors");
+      const result = await runSponsorsSync(
+        env,
+        { entitlements, obs, now: services.now },
+        opts.fetch ? { fetch: opts.fetch } : {},
+      );
+      report.sponsors = result;
+      if (result.status === "failed") throw new Error(result.reason);
+      // Either of these ends in sponsors losing Pro after the 72-hour grace, so they are reported while there is time.
+      if (result.status === "off" && activeBefore > 0) {
+        throw new Error(`not configured while ${activeBefore} Sponsors grants are active`);
+      }
+      if (result.status === "ok" && result.confirmed * 2 < activeBefore) {
+        throw new Error(`confirmed only ${result.confirmed} of ${activeBefore} active Sponsors grants`);
+      }
+      // A sponsorship we cannot read is never confirmed, so its owner would lose Pro after the grace period.
+      if (result.status === "ok" && result.unreadable > 0) {
+        throw new Error(`${result.unreadable} sponsorships could not be read`);
+      }
+    });
+    await step("entitlements_repair", async () => {
+      // The clock is read again: the sync may have confirmed a sponsorship seconds after `startedAt`, and a repair
+      // dated before that would un-expire a trace that expired in between (and revive its share link).
+      report.entitlements = await entitlements.repair(services.now());
+    });
+  }
 
   // 1. Stale pending uploads: R2 first, then rows (the R2 key is never lost while the row exists).
   await step("reap_stale_pending", async () => {

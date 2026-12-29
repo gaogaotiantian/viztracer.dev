@@ -78,6 +78,9 @@ export function makeUserProfile(overrides: Partial<UserProfile> = {}): UserProfi
     isAdmin: false,
     status: "active",
     tier: "free",
+    tierSource: null,
+    tierVerifiedAt: null,
+    githubLinked: false,
     ...overrides,
   };
 }

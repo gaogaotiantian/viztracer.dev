@@ -1,4 +1,4 @@
-import { TIER_LIMITS } from "@vt/contracts";
+import { SPONSORS_URL, TIER_LIMITS } from "@vt/contracts";
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { Layout } from "../src/components/Layout";
@@ -133,6 +133,12 @@ it("links from How it works to the public plan comparison and sign-in dialog", a
     expect(card?.textContent).toContain(formatBytes(limits.maxCompressedBytes));
     expect(card?.textContent).toContain(`${limits.retentionDays} days`);
   }
+  const pro = Array.from(view.container.querySelectorAll("section")).find(
+    (section) => section.querySelector("h2")?.textContent === "Pro",
+  );
+  expect(pro?.textContent).toContain("Forever");
+  expect(pro?.textContent).toContain(`Up to ${TIER_LIMITS.pro.maxStoredTraces} traces`);
+  expect(pro?.querySelector("a")?.getAttribute("href")).toBe(SPONSORS_URL);
   expect(view.container.textContent).toContain(`Up to ${TIER_LIMITS.free.maxStoredTraces} traces`);
   await click(view.container.querySelector('main button[aria-haspopup="dialog"]'));
   expect(view.container.querySelector("dialog")).not.toBeNull();

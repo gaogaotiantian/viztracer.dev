@@ -57,6 +57,7 @@ export function decodeUploadMeta(header: string | null | undefined): UploadHeade
 export const ROUTE_PATTERNS = {
   auth: "/api/auth/*",
   me: "/api/v1/me",
+  meEntitlementsRefresh: "/api/v1/me/entitlements/refresh",
   tokens: "/api/v1/tokens",
   token: "/api/v1/tokens/:id",
   deviceCode: "/api/v1/device/code",
@@ -80,6 +81,8 @@ export const ROUTE_PATTERNS = {
   adminDismiss: "/api/v1/admin/reports/:id/dismiss",
   adminSuspend: "/api/v1/admin/users/:userId/suspend",
   adminGuardrail: "/api/v1/admin/guardrail",
+  adminUserEntitlements: "/api/v1/admin/users/:userId/entitlements",
+  adminEntitlementRevoke: "/api/v1/admin/entitlements/:id/revoke",
 } as const;
 
 const e = encodeURIComponent;
@@ -87,6 +90,7 @@ const e = encodeURIComponent;
 /** Concrete paths (path only, no origin) for the app origin. */
 export const apiPaths = {
   me: () => "/api/v1/me",
+  meEntitlementsRefresh: () => "/api/v1/me/entitlements/refresh",
   tokens: () => "/api/v1/tokens",
   token: (id: string) => `/api/v1/tokens/${e(id)}`,
   deviceCode: () => "/api/v1/device/code",
@@ -110,6 +114,8 @@ export const apiPaths = {
   adminDismiss: (id: string) => `/api/v1/admin/reports/${e(id)}/dismiss`,
   adminSuspend: (userId: string) => `/api/v1/admin/users/${e(userId)}/suspend`,
   adminGuardrail: () => "/api/v1/admin/guardrail",
+  adminUserEntitlements: (userId: string) => `/api/v1/admin/users/${e(userId)}/entitlements`,
+  adminEntitlementRevoke: (id: string) => `/api/v1/admin/entitlements/${e(id)}/revoke`,
 } as const;
 
 const VIEW_TRACE_FILENAME = "trace.json.gz";

@@ -21,9 +21,13 @@ Run each command from the repository root and enter the value when prompted.
 ```sh
 pnpm --filter @vt/api exec wrangler secret put GITHUB_CLIENT_ID --env production
 pnpm --filter @vt/api exec wrangler secret put GITHUB_CLIENT_SECRET --env production
+pnpm --filter @vt/api exec wrangler secret put GITHUB_SPONSORS_TOKEN --env production
+pnpm --filter @vt/api exec wrangler secret put GITHUB_SPONSORS_MAINTAINER_ID --env production
 pnpm --filter @vt/api exec wrangler secret put GOOGLE_CLIENT_ID --env production
 pnpm --filter @vt/api exec wrangler secret put GOOGLE_CLIENT_SECRET --env production
 ```
+
+`GITHUB_SPONSORS_TOKEN` is a classic personal access token of the sponsored maintainer account with only the `read:user` scope (it must be able to list that account's sponsors, including private ones). `GITHUB_SPONSORS_MAINTAINER_ID` is that account's numeric GitHub user ID; the sync refuses to run when the token belongs to any other account. Without both, Pro through GitHub Sponsors is off and the hourly job reports an error if sponsors still hold Pro.
 
 Use the same command pattern for a dedicated read-only `CF_ANALYTICS_API_TOKEN`. After the owner signs in, set `ADMIN_USER_IDS` to the immutable production user ID from `/api/v1/me`. Missing admin IDs grant no access.
 

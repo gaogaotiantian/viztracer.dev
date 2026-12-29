@@ -168,6 +168,11 @@ is signed in.
 Read the limits from here instead of hard-coding them. `isAdmin` is always `false` for a token.
 Timestamps are Unix milliseconds.
 
+`tier` is `"free"` or `"pro"` today. More tiers may be added, so treat a value you do not know as a
+plan name to display, not as an error. The response also carries `tierSource`, `tierVerifiedAt` and
+`githubLinked`, which the website uses; a client can ignore them. On a tier whose traces never expire,
+`limits.retentionDays` is `null`.
+
 ## Upload: `PUT /api/v1/uploads`
 
 Needs `traces:write`. The body is the gzip-compressed trace, sent in one request.
@@ -222,6 +227,9 @@ Response `201`:
 ```
 
 Uploads are private. `viewUrl` opens the trace for its signed-in owner.
+
+A trace's `expiresAt` is `null` when it never expires (the owner is on Pro). This applies wherever a
+trace is returned: upload, list, get and update. A client must accept both a number and `null`.
 
 An upload is not idempotent: every successful request creates a new trace. After a timeout, list
 recent traces before retrying.

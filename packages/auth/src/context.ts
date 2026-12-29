@@ -75,6 +75,7 @@ async function resolveTokenAuth(
   const found = await input.users.getProfileWithUsage(token.userId, {
     utcDay: utcDay(nowMs),
     isAdmin: false,
+    now: nowMs,
   });
   if (!found) throw new ApiError("UNAUTHORIZED", INVALID_TOKEN);
   if (found.user.status === "deleting") throw new ApiError("ACCOUNT_DELETING", "Account is being deleted");
@@ -124,7 +125,7 @@ export async function resolveAuthContext(input: ResolveAuthInput): Promise<Resol
   const userId = session.user.id;
   await users.ensureProfile(userId, nowMs);
   const isAdmin = isAdminId(env.ADMIN_USER_IDS, userId);
-  const found = await users.getProfileWithUsage(userId, { utcDay: utcDay(nowMs), isAdmin });
+  const found = await users.getProfileWithUsage(userId, { utcDay: utcDay(nowMs), isAdmin, now: nowMs });
   if (!found) return anonymous;
   return {
     auth: {

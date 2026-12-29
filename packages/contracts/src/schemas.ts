@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { API_TOKEN_DEFAULT_EXPIRY_DAYS, API_TOKEN_MAX_EXPIRY_DAYS, type TierLimits } from "./limits";
+import {
+  API_TOKEN_DEFAULT_EXPIRY_DAYS,
+  API_TOKEN_MAX_EXPIRY_DAYS,
+  normalizeUserTier,
+  type TierLimits,
+  USER_TIERS,
+} from "./limits";
 
 // ---------------------------------------------------------------------------------------------------------------
 // PLAN §12.2 — API request & response DTOs (Zod 4 syntax)
@@ -36,6 +42,19 @@ export type UploadHeaderMetaInput = z.input<typeof UploadHeaderMetaSchema>;
 export const UserStatusSchema = z.enum(["active", "suspended", "deleting"]);
 export type UserStatus = z.infer<typeof UserStatusSchema>;
 
+export const UserTierSchema = z.enum(USER_TIERS);
+/**
+ * A tier as it appears in a response. A browser bundle or client older than the API may meet a tier it does not know;
+ * it reads it as Free (the limits always come from the server) instead of failing to load the account.
+ */
+export const ResponseTierSchema = z.string().transform(normalizeUserTier);
+
+/** Where a tier comes from (PLAN §14.7). `paddle` arrives later; the column is plain text. */
+export const EntitlementSourceSchema = z.enum(["github_sponsors", "manual"]);
+export type EntitlementSource = z.infer<typeof EntitlementSourceSchema>;
+export const EntitlementStatusSchema = z.enum(["active", "ended"]);
+export type EntitlementStatus = z.infer<typeof EntitlementStatusSchema>;
+
 export const UserProfileSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -43,7 +62,14 @@ export const UserProfileSchema = z.object({
   image: z.string().nullable(),
   isAdmin: z.boolean(), // derived strictly from ADMIN_USER_IDS env allowlist
   status: UserStatusSchema,
-  tier: z.enum(["free"]),
+  /** Clients must accept tier names they do not know (more tiers may be added). */
+  tier: ResponseTierSchema,
+  /** What currently grants a paid tier; null on Free (and for a source this client does not know). */
+  tierSource: EntitlementSourceSchema.nullable().catch(null),
+  /** When that grant was last confirmed; null on Free. */
+  tierVerifiedAt: z.number().int().nullable(),
+  /** Whether a GitHub identity is linked (needed for Pro through GitHub Sponsors). */
+  githubLinked: z.boolean(),
 });
 export type UserProfile = z.infer<typeof UserProfileSchema>;
 
@@ -60,7 +86,7 @@ export const TierLimitsSchema = z.object({
   maxUploadsPerDay: z.number(),
   maxStoredTraces: z.number().nullable(),
   maxTotalBytes: z.number().nullable(),
-  retentionDays: z.number(),
+  retentionDays: z.number().nullable(),
   defaultVisibility: VisibilitySchema,
   canSetPrivate: z.boolean(),
   canExtendExpiry: z.boolean(),
@@ -225,7 +251,8 @@ export const TraceItemSchema = z.object({
   hasSourceCode: z.boolean(),
   isScrubbed: z.boolean(),
   summary: TraceSummaryMetaSchema,
-  expiresAt: z.number().int(),
+  /** `null` = never expires (the owner is Pro). */
+  expiresAt: z.number().int().nullable(),
   createdAt: z.number().int(),
   updatedAt: z.number().int(),
 });
@@ -264,7 +291,7 @@ export const PublicTraceMetaSchema = z.object({
   compressedBytes: z.number().int().positive(),
   hasSourceCode: z.boolean(),
   summary: TraceSummaryMetaSchema,
-  expiresAt: z.number().int(),
+  expiresAt: z.number().int().nullable(),
   createdAt: z.number().int(),
   hasDeleteToken: z.boolean(), // anonymous upload: whoever holds its delete token can remove it
 });
@@ -357,6 +384,8 @@ export const AdminOverviewResponseSchema = z.object({
     totalBytes: z.number().int(),
     anonBytes: z.number().int(),
     registeredBytes: z.number().int(),
+    /** Part of `registeredBytes` owned by Pro accounts; it does not count against the Upload Cost Guardrail. */
+    proBytes: z.number().int(),
     maxBytes: z.number().int(),
   }),
   guardrail: z.object({
@@ -434,6 +463,49 @@ export const GuardrailUpdateResponseSchema = z.object({
   guardrail: AdminOverviewResponseSchema.shape.guardrail,
 });
 export type GuardrailUpdateResponse = z.infer<typeof GuardrailUpdateResponseSchema>;
+
+// ---- Entitlements (PLAN §14.7) ----
+
+export const EntitlementIdSchema = z.string().regex(/^ent_[0-9A-Z]{26}$/);
+
+export const EntitlementViewSchema = z.object({
+  id: z.string(),
+  source: z.string(),
+  tier: z.string(),
+  status: z.string(),
+  /** Manual grants: optional end. Null = open-ended. */
+  currentPeriodEnd: z.number().int().nullable(),
+  lastVerifiedAt: z.number().int(),
+  createdAt: z.number().int(),
+});
+export type EntitlementView = z.infer<typeof EntitlementViewSchema>;
+
+/** `POST /api/v1/me/entitlements/refresh` → 200. `unavailable`: the Sponsors source is not configured. */
+export const RefreshEntitlementsResponseSchema = z.object({
+  status: z.enum(["checked", "throttled", "unavailable"]),
+  tier: ResponseTierSchema,
+});
+export type RefreshEntitlementsResponse = z.infer<typeof RefreshEntitlementsResponseSchema>;
+
+/** `POST /api/v1/admin/users/:id/entitlements`. */
+// Strict: an unknown field (say `expiresAt` instead of `days`) is refused, never silently turned into a permanent grant.
+export const GrantEntitlementRequestSchema = z.strictObject({
+  tier: z.literal("pro"),
+  /** Days until the grant ends; omitted = until revoked. */
+  days: z.number().int().min(1).max(3650).optional(),
+  reason: z.string().trim().min(1).max(500),
+});
+export type GrantEntitlementRequest = z.infer<typeof GrantEntitlementRequestSchema>;
+
+export const RevokeEntitlementRequestSchema = z.strictObject({ reason: z.string().trim().min(1).max(500) });
+export type RevokeEntitlementRequest = z.infer<typeof RevokeEntitlementRequestSchema>;
+
+/** `GET|POST /api/v1/admin/users/:id/entitlements` → the user's grants, newest first. */
+export const AdminEntitlementsResponseSchema = z.object({
+  tier: ResponseTierSchema,
+  items: z.array(EntitlementViewSchema),
+});
+export type AdminEntitlementsResponse = z.infer<typeof AdminEntitlementsResponseSchema>;
 
 /** Query for `GET /api/v1/admin/reports`. */
 export const ListReportsQuerySchema = z.object({

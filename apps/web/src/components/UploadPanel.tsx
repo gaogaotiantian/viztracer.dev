@@ -320,6 +320,9 @@ export function UploadPanel({
               if (details?.limit === "traces") {
                 const tier = me.user ? `the ${me.user.tier} tier` : "your tier";
                 message = `You can keep up to ${max} traces on ${tier} (${used} / ${max} used). Delete some traces to upload more.`;
+                if (me.user?.tier === "free") {
+                  message += ` Pro keeps ${TIER_LIMITS.pro.maxStoredTraces}, and they never expire.`;
+                }
               } else if (details?.limit === "storage") {
                 message = `Storage limit reached (${formatBytes(used)} of ${formatBytes(max)} used). Delete some traces to upload more.`;
               }

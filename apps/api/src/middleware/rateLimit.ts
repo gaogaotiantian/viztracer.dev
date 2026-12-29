@@ -74,6 +74,7 @@ export const RATE_LIMIT_POLICY = {
   "device:decide": { binding: "RL_UPLOAD", key: userKey },
   me: { binding: "RL_API", key: ipKey },
   "me:delete": { binding: "RL_UPLOAD", key: userKey },
+  "entitlements:refresh": { binding: "RL_UPLOAD", key: userKey },
   upload: { binding: "RL_UPLOAD", key: actorKey },
   "traces:read": { binding: "RL_API", key: userKey },
   "traces:write": { binding: "RL_API", key: userKey },

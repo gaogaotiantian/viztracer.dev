@@ -6,9 +6,10 @@ import {
   actorKeyForUser,
   appPaths,
   buildShareUrl,
-  DAY_MS,
   decodeUploadMeta,
+  expiryFor,
   HEADERS,
+  isPaidTier,
   newId,
   type ObservabilitySink,
   type ReserveBase,
@@ -17,8 +18,10 @@ import {
   randomToken,
   sha256Hex,
   TIER_LIMITS,
+  type TierId,
   toTraceItem,
   type UploadResponse,
+  type UserTier,
   utcDay,
   type Visibility,
 } from "@vt/contracts";
@@ -45,8 +48,21 @@ export function createUploadRoutes() {
     const { services, auth } = c.var;
     const startedAt = Date.now();
     const user = auth.user;
-    const tier = user ? "free" : "anonymous";
-    const limits = TIER_LIMITS[tier];
+    // The tier as of authentication. If it changes before the reservation, every limit decision is redone (below).
+    let userTier: UserTier | null = user ? user.tier : null;
+    const tierId = (): TierId => userTier ?? "anonymous";
+    const checkSize = (contentLength: number): void => {
+      const max = TIER_LIMITS[tierId()].maxCompressedBytes;
+      if (contentLength > max) {
+        throw new ApiError("FILE_TOO_LARGE", `Upload exceeds ${max} bytes`, { maxBytes: max });
+      }
+    };
+    // Global usage is a pre-check, not an atomic admission limit; in-flight uploads can overshoot it.
+    const checkGuardrail = async (): Promise<void> => {
+      if (await services.guardrail.isUploadBlocked({ paid: isPaidTier(tierId()) })) {
+        throw new ApiError("GUARDRAIL_ACTIVE", "Uploads are temporarily disabled");
+      }
+    };
     const actorHash = user
       ? await sha256Hex(`${actorKeyForUser(user.id)}:${c.env.IP_HASH_SALT}`)
       : auth.ipPrefixHash;
@@ -54,11 +70,7 @@ export function createUploadRoutes() {
     try {
       // ---- 1. Pre-checks (nothing touches R2 or the body) ----
       const contentLength = parseContentLength(c.req.header("Content-Length"));
-      if (contentLength > limits.maxCompressedBytes) {
-        throw new ApiError("FILE_TOO_LARGE", `Upload exceeds ${limits.maxCompressedBytes} bytes`, {
-          maxBytes: limits.maxCompressedBytes,
-        });
-      }
+      checkSize(contentLength);
       if (user?.status === "suspended") throw new ApiError("ACCOUNT_SUSPENDED", "Account is suspended");
       if (user?.status === "deleting") throw new ApiError("ACCOUNT_DELETING", "Account is being deleted");
       if (!user) {
@@ -68,10 +80,7 @@ export function createUploadRoutes() {
           : false;
         if (!ok) throw new ApiError("TURNSTILE_FAILED", "Turnstile verification failed");
       }
-      // Global usage is a pre-check, not an atomic admission limit; in-flight uploads can overshoot it.
-      if (await services.guardrail.isUploadBlocked()) {
-        throw new ApiError("GUARDRAIL_ACTIVE", "Uploads are temporarily disabled");
-      }
+      await checkGuardrail();
       const meta = decodeUploadMeta(c.req.header(HEADERS.TRACE_META));
       const sha256 = c.req.header(HEADERS.TRACE_SHA256)?.trim() ?? "";
       if (!SHA256_RE.test(sha256)) {
@@ -86,32 +95,52 @@ export function createUploadRoutes() {
       const id = newId("tr", now);
       const visibility: Visibility = user ? "private" : "unlisted_link";
       const r2Key = r2KeyFor(user ? "traces" : "anon", id);
-      const base: ReserveBase = {
-        id,
-        r2Key,
-        actorKey: user ? actorKeyForUser(user.id) : actorKeyForIp(auth.ipPrefixHash),
-        title: meta.title,
-        description: meta.description,
-        tags: meta.tags,
-        visibility,
-        hasSourceCode: meta.hasSourceCode,
-        isScrubbed: meta.isScrubbed,
-        summary: meta.summary,
-        compressedBytes: contentLength,
-        sha256,
-        expiresAt: now + limits.retentionDays * DAY_MS,
-        utcDay: utcDay(now),
-        now,
-        limits,
+      const reserveBase = (): ReserveBase => {
+        const limits = TIER_LIMITS[tierId()];
+        return {
+          id,
+          r2Key,
+          actorKey: user ? actorKeyForUser(user.id) : actorKeyForIp(auth.ipPrefixHash),
+          title: meta.title,
+          description: meta.description,
+          tags: meta.tags,
+          visibility,
+          hasSourceCode: meta.hasSourceCode,
+          isScrubbed: meta.isScrubbed,
+          summary: meta.summary,
+          compressedBytes: contentLength,
+          sha256,
+          expiresAt: expiryFor(limits, now),
+          utcDay: utcDay(now),
+          now,
+          limits,
+        };
       };
       let anonDeleteToken: string | null = null;
       let reserved: ReserveResult;
-      if (user) {
-        reserved = await services.traces.reservePendingRegistered({ ...base, ownerId: user.id });
+      if (user && userTier) {
+        reserved = await services.traces.reservePendingRegistered({
+          ...reserveBase(),
+          ownerId: user.id,
+          expectedTier: userTier,
+        });
+        if (!reserved.ok && reserved.code === "TIER_CHANGED") {
+          // Upgraded or downgraded since this request was authenticated: redo the limit decisions once.
+          userTier = await services.entitlements.getTier(user.id);
+          if (userTier) {
+            checkSize(contentLength);
+            await checkGuardrail();
+            reserved = await services.traces.reservePendingRegistered({
+              ...reserveBase(),
+              ownerId: user.id,
+              expectedTier: userTier,
+            });
+          }
+        }
       } else {
         anonDeleteToken = randomToken();
         reserved = await services.traces.reservePendingAnonymous({
-          ...base,
+          ...reserveBase(),
           anonDeleteHash: await sha256Hex(anonDeleteToken),
         });
       }
@@ -123,6 +152,10 @@ export function createUploadRoutes() {
               ? `Trace limit reached (${used} / ${max} traces)`
               : `Storage quota reached (${used} / ${max} bytes)`;
           throw new ApiError("QUOTA_EXCEEDED", message, { limit, used, max });
+        }
+        if (reserved.code === "TIER_CHANGED") {
+          // The tier changed twice within one request; nothing was reserved.
+          throw new ApiError("INTERNAL_ERROR", "Upload could not be reserved; try again");
         }
         throw reserved.code === "RATE_LIMITED"
           ? new ApiError("RATE_LIMITED", "Daily upload limit reached")
@@ -138,7 +171,7 @@ export function createUploadRoutes() {
           bucket: c.env.TRACE_BUCKET,
           body: c.req.raw.body,
           contentLength,
-          maxDecompressedBytes: limits.maxRawBytes,
+          maxDecompressedBytes: TIER_LIMITS[tierId()].maxRawBytes,
           r2Key,
           sha256Hex: sha256,
         });
@@ -151,7 +184,7 @@ export function createUploadRoutes() {
       const activated = await services.traces.activatePendingTrace({
         id,
         shareToken: visibility === "unlisted_link" ? randomToken() : null,
-        utcDay: base.utcDay,
+        utcDay: utcDay(now),
         now: services.now(),
       });
       if (!activated.ok) {

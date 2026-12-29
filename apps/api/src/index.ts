@@ -13,6 +13,7 @@ import { csrfGuard, securityHeaders } from "./middleware/security";
 import { createAdminRoutes } from "./routes/admin";
 import { createAuthRoutes } from "./routes/auth";
 import { createDeviceRoutes } from "./routes/device";
+import { createEntitlementRoutes } from "./routes/entitlements";
 import { createOgRoutes } from "./routes/og";
 import { createShareRoutes } from "./routes/share";
 import { createTokenRoutes } from "./routes/tokens";
@@ -85,6 +86,7 @@ export function createApp(): Hono<ApiEnv> {
   app.route("/", createAuthRoutes());
   app.route("/", createTokenRoutes());
   app.route("/", createDeviceRoutes());
+  app.route("/", createEntitlementRoutes());
   app.route("/", createUploadRoutes());
   app.route("/", createTraceRoutes());
   app.route("/", createShareRoutes());
@@ -109,6 +111,7 @@ export default {
         traces: services.traces,
         moderation: services.moderation,
         deviceCodes: services.deviceCodes,
+        entitlements: services.entitlements,
         obs: services.obs,
         now: services.now,
       }),

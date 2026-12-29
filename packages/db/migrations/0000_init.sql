@@ -7,12 +7,25 @@ CREATE TABLE `abuse_reports` (
 	`status` text DEFAULT 'open' NOT NULL,
 	`resolved_by` text,
 	`created_at` integer NOT NULL,
-	`resolved_at` integer,
-	CONSTRAINT "abuse_reports_reason_check" CHECK("abuse_reports"."reason" IN ('malware', 'illegal', 'doxxing', 'copyright', 'spam', 'other')),
-	CONSTRAINT "abuse_reports_status_check" CHECK("abuse_reports"."status" IN ('open', 'dismissed', 'quarantined', 'taken_down'))
+	`resolved_at` integer
 );
 --> statement-breakpoint
 CREATE INDEX `idx_abuse_reports_status` ON `abuse_reports` (`status`,"created_at" DESC);--> statement-breakpoint
+CREATE TABLE `api_tokens` (
+	`id` text PRIMARY KEY NOT NULL,
+	`user_id` text NOT NULL,
+	`name` text NOT NULL,
+	`token_hash` text NOT NULL,
+	`token_hint` text NOT NULL,
+	`scopes_json` text NOT NULL,
+	`expires_at` integer NOT NULL,
+	`last_used_at` integer,
+	`created_at` integer NOT NULL,
+	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX `api_tokens_token_hash_unique` ON `api_tokens` (`token_hash`);--> statement-breakpoint
+CREATE INDEX `idx_api_tokens_user` ON `api_tokens` (`user_id`,"created_at" DESC);--> statement-breakpoint
 CREATE TABLE `blocked_hashes` (
 	`sha256` text PRIMARY KEY NOT NULL,
 	`reason` text NOT NULL,
@@ -28,6 +41,24 @@ CREATE TABLE `daily_upload_counters` (
 	PRIMARY KEY(`actor_key`, `utc_day`)
 );
 --> statement-breakpoint
+CREATE TABLE `entitlements` (
+	`id` text PRIMARY KEY NOT NULL,
+	`user_id` text NOT NULL,
+	`source` text NOT NULL,
+	`tier` text NOT NULL,
+	`external_id` text,
+	`status` text NOT NULL,
+	`current_period_end` integer,
+	`last_verified_at` integer NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade
+);
+--> statement-breakpoint
+CREATE INDEX `idx_entitlements_user` ON `entitlements` (`user_id`,`status`);--> statement-breakpoint
+CREATE INDEX `idx_entitlements_source_verified` ON `entitlements` (`source`,`status`,`last_verified_at`);--> statement-breakpoint
+CREATE INDEX `idx_entitlements_period_end` ON `entitlements` (`current_period_end`) WHERE "entitlements"."status" = 'active' AND "entitlements"."current_period_end" IS NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX `entitlements_source_external_id_unique` ON `entitlements` (`source`,`external_id`);--> statement-breakpoint
 CREATE TABLE `hourly_report_counters` (
 	`ip_prefix_hash` text NOT NULL,
 	`utc_hour` text NOT NULL,
@@ -41,8 +72,7 @@ CREATE TABLE `moderation_audit_log` (
 	`action` text NOT NULL,
 	`target_id` text NOT NULL,
 	`reason` text DEFAULT '' NOT NULL,
-	`created_at` integer NOT NULL,
-	CONSTRAINT "moderation_audit_log_action_check" CHECK("moderation_audit_log"."action" IN ('quarantine', 'restore', 'takedown', 'dismiss_report', 'suspend_user', 'unsuspend_user', 'guardrail_update'))
+	`created_at` integer NOT NULL
 );
 --> statement-breakpoint
 CREATE INDEX `idx_mod_audit_created` ON `moderation_audit_log` ("created_at" DESC);--> statement-breakpoint
@@ -65,6 +95,7 @@ CREATE TABLE `traces` (
 	`share_token` text,
 	`anon_delete_hash` text,
 	`compressed_bytes` integer NOT NULL,
+	`raw_bytes` integer,
 	`sha256` text NOT NULL,
 	`has_source_code` integer DEFAULT 0 NOT NULL,
 	`is_scrubbed` integer DEFAULT 0 NOT NULL,
@@ -77,8 +108,6 @@ CREATE TABLE `traces` (
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	FOREIGN KEY (`owner_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE restrict,
-	CONSTRAINT "traces_state_check" CHECK("traces"."state" IN ('pending', 'active', 'quarantined', 'deleted')),
-	CONSTRAINT "traces_visibility_check" CHECK("traces"."visibility" IN ('private', 'unlisted_link')),
 	CONSTRAINT "traces_compressed_bytes_check" CHECK("traces"."compressed_bytes" > 0)
 );
 --> statement-breakpoint
@@ -100,8 +129,6 @@ CREATE TABLE `user_profiles` (
 	`quota_trace_count` integer DEFAULT 0 NOT NULL,
 	`updated_at` integer NOT NULL,
 	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,
-	CONSTRAINT "user_profiles_status_check" CHECK("user_profiles"."status" IN ('active', 'suspended', 'deleting')),
-	CONSTRAINT "user_profiles_tier_check" CHECK("user_profiles"."tier" IN ('free')),
 	CONSTRAINT "user_profiles_quota_used_bytes_check" CHECK("user_profiles"."quota_used_bytes" >= 0),
 	CONSTRAINT "user_profiles_quota_trace_count_check" CHECK("user_profiles"."quota_trace_count" >= 0)
 );
@@ -125,6 +152,23 @@ CREATE TABLE `accounts` (
 --> statement-breakpoint
 CREATE UNIQUE INDEX `accounts_provider_id_account_id_unique` ON `accounts` (`provider_id`,`account_id`);--> statement-breakpoint
 CREATE INDEX `idx_accounts_user_id` ON `accounts` (`user_id`);--> statement-breakpoint
+CREATE TABLE `device_codes` (
+	`id` text PRIMARY KEY NOT NULL,
+	`device_code` text NOT NULL,
+	`user_code` text NOT NULL,
+	`user_id` text,
+	`expires_at` integer NOT NULL,
+	`status` text NOT NULL,
+	`last_polled_at` integer,
+	`polling_interval` integer,
+	`client_id` text,
+	`scope` text,
+	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX `device_codes_device_code_unique` ON `device_codes` (`device_code`);--> statement-breakpoint
+CREATE UNIQUE INDEX `device_codes_user_code_unique` ON `device_codes` (`user_code`);--> statement-breakpoint
+CREATE INDEX `idx_device_codes_expires_at` ON `device_codes` (`expires_at`);--> statement-breakpoint
 CREATE TABLE `sessions` (
 	`id` text PRIMARY KEY NOT NULL,
 	`user_id` text NOT NULL,

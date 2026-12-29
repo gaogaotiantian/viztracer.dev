@@ -26,6 +26,11 @@ export function formatCountdown(targetMs: number, nowMs: number = Date.now()): s
   return `in ${Math.max(1, mins)}m`;
 }
 
+/** "expires in 3d 4h" / "never expires" (`null`: the owner is Pro). */
+export function formatExpiry(expiresAt: number | null, nowMs: number = Date.now()): string {
+  return expiresAt === null ? "never expires" : `expires ${formatCountdown(expiresAt, nowMs)}`;
+}
+
 export function formatDurationMs(ms: number | undefined): string {
   if (ms === undefined) return "—";
   if (ms < 1) return `${(ms * 1000).toFixed(0)} µs`;

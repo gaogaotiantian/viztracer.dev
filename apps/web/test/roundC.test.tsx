@@ -230,7 +230,7 @@ it("offers moderation actions only for eligible trace states and owners", async 
   const overview: AdminOverviewResponse = {
     users: { total: 0, new24h: 0, new7d: 0, new30d: 0 },
     traces: { active: 0, pending: 0, quarantined: 0, pendingPurge: 0 },
-    storage: { totalBytes: 0, anonBytes: 0, registeredBytes: 0, maxBytes: 1 },
+    storage: { totalBytes: 0, anonBytes: 0, registeredBytes: 0, proBytes: 0, maxBytes: 1 },
     guardrail: { mode: "auto", tripped: false, maxStorageGb: 1, maxDailyUploads: 1 },
     topUsers: [],
     analytics30d: null,
@@ -278,7 +278,7 @@ it("shows the user status and only the action that applies in Top storage users"
   const overview: AdminOverviewResponse = {
     users: { total: 3, new24h: 0, new7d: 0, new30d: 3 },
     traces: { active: 0, pending: 0, quarantined: 0, pendingPurge: 0 },
-    storage: { totalBytes: 600, anonBytes: 0, registeredBytes: 600, maxBytes: 1 },
+    storage: { totalBytes: 600, anonBytes: 0, registeredBytes: 600, proBytes: 0, maxBytes: 1 },
     guardrail: { mode: "auto", tripped: false, maxStorageGb: 1, maxDailyUploads: 1 },
     topUsers: [
       { userId: "user_1", email: "alice@example.com", usedBytes: 300, traceCount: 3, status: "active" },

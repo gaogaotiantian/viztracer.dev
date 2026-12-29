@@ -1,5 +1,5 @@
-import { createAuth, SESSION_COOKIE_NAME } from "@vt/auth";
-import { type MeResponse, TIER_LIMITS, utcDay } from "@vt/contracts";
+import { AUTH_BASE_PATH, createAuth, SESSION_COOKIE_NAME } from "@vt/auth";
+import { ApiError, type MeResponse, TIER_LIMITS, utcDay } from "@vt/contracts";
 import type { AppEnv, AppVariables } from "@vt/contracts/env";
 import { Hono } from "hono";
 import { getAuthUser, requireDisplayedAccount } from "../middleware/auth";
@@ -11,8 +11,21 @@ const CLEARED_SESSION_COOKIE = `${SESSION_COOKIE_NAME}=; Max-Age=0; Path=/; Http
 export function createAuthRoutes() {
   const app = new Hono<{ Bindings: AppEnv; Variables: AppVariables }>();
 
-  app.all("/api/auth/*", (c) => {
+  app.all("/api/auth/*", async (c) => {
     const { users, now } = c.var.services;
+    // "Connect GitHub" (PLAN §14.7). Two guards before Better Auth sees the request: a stale Settings tab showing one
+    // account must not attach an identity to another, and GitHub is the only identity that can be added this way
+    // (linking with a different email address is allowed, see `createAuth`).
+    if (new URL(c.req.url).pathname === `${AUTH_BASE_PATH}/link-social`) {
+      requireDisplayedAccount(getAuthUser(c), c.req.query("userId"));
+      const body: unknown = await c.req.raw
+        .clone()
+        .json()
+        .catch(() => null);
+      const provider =
+        body !== null && typeof body === "object" ? (body as Record<string, unknown>).provider : undefined;
+      if (provider !== "github") throw new ApiError("FORBIDDEN", "Only a GitHub account can be connected");
+    }
     return createAuth(c.env, { users, now }).handler(c.req.raw);
   });
 
@@ -24,10 +37,11 @@ export function createAuthRoutes() {
       const found = await users.getProfileWithUsage(auth.user.id, {
         utcDay: utcDay(now()),
         isAdmin: auth.isAdmin,
+        now: now(),
       });
       body = {
         user: auth.user,
-        limits: TIER_LIMITS.free,
+        limits: TIER_LIMITS[auth.user.tier],
         usage: found?.usage ?? { usedBytes: 0, traceCount: 0, dailyUploadsUsed: 0 },
         token: auth.token,
       };
@@ -51,7 +65,10 @@ export function createAuthRoutes() {
     const { users, traces, obs, now } = c.var.services;
 
     const begun = await users.beginAccountDeletion(user.id, now());
-    const toPurge = begun?.toPurge ?? [];
+    // Refused (the account holds data this build does not understand): nothing was changed, so nothing is finalized.
+    if (!begun)
+      throw new ApiError("INTERNAL_ERROR", "The account could not be deleted. Please try again later.");
+    const toPurge = begun.toPurge;
     for (let i = 0; i < toPurge.length; i += R2_DELETE_CHUNK) {
       const chunk = toPurge.slice(i, i + R2_DELETE_CHUNK);
       try {
