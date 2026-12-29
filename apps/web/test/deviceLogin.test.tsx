@@ -49,7 +49,7 @@ it("shows what is requested and for which account before anything is approved", 
   const review = view.byTestId("device-review");
   expect(review?.textContent).toContain(userMe.user?.email);
   expect(view.byTestId("device-access")?.textContent).toContain("cannot upload, change or delete");
-  expect(review?.textContent).toContain("Only approve if you just ran viztracer login yourself");
+  expect(review?.textContent).toContain("Only approve if you just ran vizcloud auth login yourself");
 
   await click(view.byTestId("device-approve"));
   expect(approve).toHaveBeenCalledWith({ userId: "user_1", userCode: "abcd-efgh" });
