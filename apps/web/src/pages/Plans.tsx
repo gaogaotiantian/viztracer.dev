@@ -5,9 +5,9 @@ import {
   TIER_LIMITS,
   type TierId,
 } from "@vt/contracts";
-import { useOutletContext } from "react-router";
+import { Link, useOutletContext } from "react-router";
 import type { LayoutContext } from "../components/Layout";
-import { Button, CARD, LinkButton, PageTitle } from "../components/ui";
+import { Button, CARD, LinkButton, PageTitle, textLink } from "../components/ui";
 import { formatBytes } from "../lib/format";
 import { useSession } from "../lib/session";
 
@@ -29,7 +29,7 @@ const plans = [
   {
     id: "pro",
     name: "Pro",
-    description: `For GitHub Sponsors at $${SPONSORS_MIN_MONTHLY_CENTS / 100} a month or more. Your traces never expire.`,
+    description: `A complimentary perk for personal GitHub sponsors at $${SPONSORS_MIN_MONTHLY_CENTS / 100} a month or more.`,
     visibility: "Private by default, share by link",
     scrubbing: "Optional privacy scrubbing",
   },
@@ -144,9 +144,11 @@ export function PlansPage() {
         Local viewing has no upload limits.
       </p>
       <p className="mx-auto max-w-2xl text-center text-sm leading-relaxed text-slate-600">
-        Pro follows your GitHub sponsorship: sign in with GitHub (or connect it in Settings), and Pro normally
-        turns on within a few minutes of sponsoring. If the sponsorship ends, the account returns to Free and
-        every trace is kept for another 60 days.
+        Sign in with the GitHub account you sponsor with or connect it in Settings. Pro normally turns on
+        within a few minutes. If you return to Free, existing Pro traces are set to expire in 60 days.{" "}
+        <Link className={textLink} to="/legal/terms">
+          Sponsorship and refund terms
+        </Link>
       </p>
     </div>
   );

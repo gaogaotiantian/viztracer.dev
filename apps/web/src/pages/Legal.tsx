@@ -1,3 +1,4 @@
+import { SPONSORS_MIN_MONTHLY_CENTS } from "@vt/contracts";
 import type { ReactNode } from "react";
 import { Navigate, useParams } from "react-router";
 import { PageTitle } from "../components/ui";
@@ -19,6 +20,22 @@ const PAGES: Record<string, { title: string; body: () => ReactNode }> = {
           {import.meta.env.STAGING
             ? "Staging data is separate from production. We may delete staging accounts and traces at any time without notice."
             : "Anonymous uploads expire after 7 days. Free-account uploads expire after 30 days unless extended."}
+        </p>
+        <p>
+          <strong>Pro for sponsors.</strong> Pro is a complimentary perk for supporting VizTracer through
+          GitHub Sponsors. To qualify, link the personal GitHub account you use to sponsor gaogaotiantian at $
+          {SPONSORS_MIN_MONTHLY_CENTS / 100} USD per month or more. Private sponsorships qualify. One-time
+          payments and organization sponsorships do not.
+        </p>
+        <p>
+          <strong>Cancellation and refunds.</strong> Manage or cancel your sponsorship on GitHub. Deleting
+          your viztracer.dev account does not cancel your sponsorship. We do not refund sponsorship payments
+          except where required by law.
+        </p>
+        <p>
+          <strong>When Pro ends.</strong> Your traces have no scheduled expiry while you have Pro. If your
+          account returns to Free, existing Pro traces are set to expire 60 days after the change. Free limits
+          apply to new uploads.
         </p>
         <p>
           We may remove content or suspend accounts that violate these terms or the Acceptable Use Policy. We
@@ -47,6 +64,13 @@ const PAGES: Record<string, { title: string; body: () => ReactNode }> = {
           <strong>Accounts.</strong> We offer sign-in through GitHub or Google OAuth. We keep your name, email
           and avatar URL. We do not store OAuth access or refresh tokens. A single session cookie,{" "}
           <code>__Host-vt_session</code>, is set on this site only and never on the viewer domain.
+        </p>
+        <p>
+          <strong>GitHub Sponsors.</strong> To check eligibility for Pro, we receive sponsorship updates from
+          GitHub and check active sponsorships, including private ones. We compare the sponsor’s numeric
+          GitHub ID with linked accounts and check the sponsorship type and monthly amount. For a match that
+          qualifies, we store the sponsorship ID, Pro status and verification dates with your account. We do
+          not publish your sponsorship or store payment card details.
         </p>
         <p>
           <strong>Logs & backups.</strong> Our application logs are kept for about 7 days, with share links
