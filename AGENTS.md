@@ -109,7 +109,8 @@ avoids fetching the pinned commit from GitHub. The VizTracer repo is read-only t
 - A trace that never expires stores `NEVER_EXPIRES_AT` in `traces.expires_at`; the API sends
   `expiresAt: null`. Use `expiryFor` / `expiresAtForApi` from `@vt/contracts`, never the raw number.
 - Logs must never contain share tokens, tickets, delete tokens, access tokens (`vt_pat_…`), cookies,
-  OAuth secrets, or the GitHub Sponsors token.
+  OAuth secrets, the GitHub Sponsors token, or Sponsors webhook
+  payloads and secret.
 - A Personal Access Token reaches only the routes in `TOKEN_ROUTE_POLICY`
   (`apps/api/src/middleware/auth.ts`). A new route is closed to tokens until it is listed there; never
   list admin, account, token-management or `/api/auth/*` routes.

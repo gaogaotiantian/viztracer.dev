@@ -76,7 +76,7 @@ const OWN_ROW_SQL = ownRow();
 
 /**
  * (a) Ending grants: manual grants past their end, and Sponsors grants no sync has confirmed for the grace period.
- * Only the hourly repair runs these, after the sync attempt. They never ride along with a confirmation or an admin
+ * Only the hourly repair runs these. They never ride along with a confirmation or an admin
  * action: a half-finished sync must not end the sponsorships it has not reached yet.
  */
 const END_SQL = [
@@ -118,6 +118,7 @@ export function createEntitlementRepo(db: D1Database, opts: RepoOptions = {}): E
   async function confirmSponsorships(
     sponsorships: ConfirmedSponsorship[],
     clock: () => number,
+    observedAt?: number,
   ): Promise<number> {
     let matched = 0;
     for (const part of chunk(sponsorships, CONFIRM_CHUNK)) {
@@ -127,15 +128,18 @@ export function createEntitlementRepo(db: D1Database, opts: RepoOptions = {}): E
       const results = await db.batch([
         ...part.map((s) =>
           // The owner comes from the GitHub link as it is NOW, inside the statement, so overlapping runs cannot write
-          // a stale user. `last_verified_at` only moves forward. An existing row keeps its tier, and a row a newer
-          // build wrote (unknown tier or status) is left exactly as it is.
+          // a stale user. `last_verified_at` only moves forward, and an ended row comes back only on a newer
+          // observation than the one that ended it. An existing row keeps its tier, and a row a newer build wrote
+          // (unknown tier or status) is left exactly as it is.
           q(
             `INSERT INTO entitlements (id, user_id, source, tier, external_id, status, current_period_end,
                                        last_verified_at, created_at, updated_at)
-             SELECT ?2, a.user_id, 'github_sponsors', 'pro', ?3, 'active', NULL, ?1, ?1, ?1
+             SELECT ?2, a.user_id, 'github_sponsors', 'pro', ?3, 'active', NULL, ?5, ?1, ?1
              FROM accounts a WHERE a.provider_id = 'github' AND a.account_id = ?4
              ON CONFLICT (source, external_id) DO UPDATE SET
-               user_id = excluded.user_id, status = 'active',
+               user_id = excluded.user_id,
+               status = CASE WHEN excluded.last_verified_at > entitlements.last_verified_at THEN 'active'
+                             ELSE entitlements.status END,
                last_verified_at = MAX(entitlements.last_verified_at, excluded.last_verified_at),
                updated_at = MAX(entitlements.updated_at, excluded.updated_at)
              WHERE ${ownRow("entitlements.")}`,
@@ -143,6 +147,7 @@ export function createEntitlementRepo(db: D1Database, opts: RepoOptions = {}): E
             mintId("ent", now),
             s.sponsorshipId,
             s.githubUserId,
+            observedAt ?? now,
           ),
         ),
         // Same batch: recompute the new owner and, set-based, any previous owner (PLAN §14.7).
@@ -151,6 +156,26 @@ export function createEntitlementRepo(db: D1Database, opts: RepoOptions = {}): E
       for (const r of results.slice(0, part.length)) matched += r.meta.changes > 0 ? 1 : 0;
     }
     return matched;
+  }
+
+  // An already-ended row is stamped too: a slower sync that read GitHub before this must not reactivate it.
+  async function endSponsorship(input: {
+    sponsorshipId: string;
+    observedAt: number;
+    now: number;
+  }): Promise<boolean> {
+    const results = await db.batch([
+      q(
+        `UPDATE entitlements SET status = 'ended', last_verified_at = ?2, updated_at = ?1
+         WHERE source = 'github_sponsors' AND external_id = ?3
+           AND last_verified_at < ?2 AND ${OWN_ROW_SQL}`,
+        input.now,
+        input.observedAt,
+        input.sponsorshipId,
+      ),
+      ...recomputeStatements(input.now),
+    ]);
+    return (results[0]?.meta.changes ?? 0) > 0;
   }
 
   async function grantManual(input: {
@@ -259,6 +284,7 @@ export function createEntitlementRepo(db: D1Database, opts: RepoOptions = {}): E
 
   return {
     confirmSponsorships,
+    endSponsorship,
     grantManual,
     revokeManual,
     listByUser,

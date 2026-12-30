@@ -71,6 +71,9 @@ it("Settings walks a Free account to Pro: connect GitHub first, then check the s
   await click(view.byTestId("check-pro"));
   await flush();
   expect(plan()?.textContent).toContain("No sponsorship of $7 a month or more was found");
+  expect(
+    plan()?.querySelector('a[href="https://github.com/gaogaotiantian/viztracer.dev/issues"]'),
+  ).not.toBeNull();
   await click(view.byTestId("check-pro"));
   await flush();
   expect(refreshEntitlements).toHaveBeenCalledTimes(2);

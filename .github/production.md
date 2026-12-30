@@ -23,11 +23,14 @@ pnpm --filter @vt/api exec wrangler secret put GITHUB_CLIENT_ID --env production
 pnpm --filter @vt/api exec wrangler secret put GITHUB_CLIENT_SECRET --env production
 pnpm --filter @vt/api exec wrangler secret put GITHUB_SPONSORS_TOKEN --env production
 pnpm --filter @vt/api exec wrangler secret put GITHUB_SPONSORS_MAINTAINER_ID --env production
+pnpm --filter @vt/api exec wrangler secret put GITHUB_SPONSORS_WEBHOOK_SECRET --env production
 pnpm --filter @vt/api exec wrangler secret put GOOGLE_CLIENT_ID --env production
 pnpm --filter @vt/api exec wrangler secret put GOOGLE_CLIENT_SECRET --env production
 ```
 
 `GITHUB_SPONSORS_TOKEN` is a classic personal access token of the sponsored maintainer account with only the `read:user` scope (it must be able to list that account's sponsors, including private ones). `GITHUB_SPONSORS_MAINTAINER_ID` is that account's numeric GitHub user ID; the sync refuses to run when the token belongs to any other account. Without both, Pro through GitHub Sponsors is off and the hourly job reports an error if sponsors still hold Pro.
+
+`GITHUB_SPONSORS_WEBHOOK_SECRET` is a long random string (`openssl rand -hex 32`) shared with the webhook that makes sponsorship changes take effect within seconds. Register the webhook after the domain is attached (First public launch). Without the secret the route answers 404, and changes arrive only through the daily sync or a user's "check now". GitHub does not retry failed deliveries, but a failed one can be redelivered from that page for 3 days.
 
 Use the same command pattern for a dedicated read-only `CF_ANALYTICS_API_TOKEN`. After the owner signs in, set `ADMIN_USER_IDS` to the immutable production user ID from `/api/v1/me`. Missing admin IDs grant no access.
 
@@ -40,6 +43,8 @@ Use the same command pattern for a dedicated read-only `CF_ANALYTICS_API_TOKEN`.
 ## First public launch
 
 Confirm the released VizTracer build, production OAuth consent, abuse inbox, rate limits, billing alerts and legal review before exposing the hosts. Disable script injection on the zone. Keep Bot Fight Mode off for the zone and keep managed challenges and Browser Integrity Check away from `/api/v1/*` and the viewer's `/dl/*`, because the VizTracer command line is not a browser (`docs/cli-api.md`). Before launch, create an access token on staging and run upload, list and download with a plain Python client to confirm Cloudflare lets it through. Attach `viewer.viztracer.dev` to the viewer first, then `viztracer.dev` to the API via Cloudflare Custom Domains. Redirect `www` to the apex. These are separate, manual launch actions.
+
+Then add the Sponsors webhook: on the maintainer's GitHub Sponsors dashboard open **Webhooks**, enter `https://viztracer.dev/api/v1/webhooks/github-sponsors`, content type `application/json` and the value of `GITHUB_SPONSORS_WEBHOOK_SECRET`, and check that the `ping` under Recent deliveries got a 200. On the first delivery for a sponsor who is on Pro here, check that `sponsorship.node_id` equals `external_id` in that user's `entitlements` row. If the two forms differ, cancellations still work but take up to three days.
 
 Verify anonymous `/api/v1/me`, local viewing with no external requests, both sign-in methods, a scrubbed upload, the source panel, share rotation, deletion and admin access. Set the production environment variable `PRODUCTION_LIVE=true` in GitHub to enable public HTTP smoke checks on subsequent releases.
 

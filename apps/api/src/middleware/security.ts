@@ -47,7 +47,11 @@ export function securityHeaders(): MiddlewareHandler<Env> {
 }
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-const ANONYMOUS_CLI_ROUTES: ReadonlySet<string> = new Set([apiPaths.deviceCode(), apiPaths.deviceToken()]);
+const NO_ORIGIN_ROUTES: ReadonlySet<string> = new Set([
+  apiPaths.deviceCode(),
+  apiPaths.deviceToken(),
+  apiPaths.githubSponsorsWebhook(),
+]);
 
 /**
  * Strict CSRF guard for every mutating `/api/v1/*` request (PLAN §14.1):
@@ -65,14 +69,15 @@ export function csrfGuard(): MiddlewareHandler<Env> {
     const origin = c.req.header("Origin");
     const path = new URL(c.req.url).pathname;
     const tokenWithoutOrigin = origin === undefined && c.var.auth.token !== null;
-    // CLI browser login (PLAN §14.6): a CLI has no Origin and no credentials yet. Only these two exact routes, and
-    // only when the request carries no cookie at all, so a browser can never be made to send one cross-site.
-    const anonymousCli =
+    // CLI browser login (PLAN §14.6): a CLI has no Origin and no credentials yet. The GitHub Sponsors webhook
+    // (PLAN §14.7) authenticates by its signature. Only these exact routes, and only when the request carries no
+    // cookie at all, so a browser can never be made to send one cross-site.
+    const noOriginRoute =
       origin === undefined &&
       method === "POST" &&
-      ANONYMOUS_CLI_ROUTES.has(path) &&
+      NO_ORIGIN_ROUTES.has(path) &&
       c.req.header("Cookie") === undefined;
-    if (origin !== c.env.APP_ORIGIN && !tokenWithoutOrigin && !anonymousCli) {
+    if (origin !== c.env.APP_ORIGIN && !tokenWithoutOrigin && !noOriginRoute) {
       throw new ApiError("INVALID_ORIGIN", "Cross-origin request rejected");
     }
     const contentType = (c.req.header("Content-Type") ?? "").toLowerCase();

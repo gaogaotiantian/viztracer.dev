@@ -48,6 +48,8 @@ export interface AppEnv {
   GITHUB_SPONSORS_TOKEN?: string;
   /** The maintainer's numeric GitHub ID; a sync whose `viewer` is anyone else is rejected. */
   GITHUB_SPONSORS_MAINTAINER_ID?: string;
+  /** Secret of the webhook on the maintainer's Sponsors dashboard. Unset = the webhook route answers 404. */
+  GITHUB_SPONSORS_WEBHOOK_SECRET?: string;
 }
 
 export interface ViewerEnv {

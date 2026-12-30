@@ -78,6 +78,40 @@ describe("entitlements drive the cached tier (PLAN §14.7)", () => {
     expect(await tierOf(uid)).toBe("free");
   });
 
+  it("ends one sponsorship on request; overlapping syncs are ordered by when they read GitHub", async () => {
+    const sponsor = await seedUser(db);
+    await linkGithub(sponsor, "1501");
+    const trace = await seedTrace(db, { ownerId: sponsor, expiresAt: NOW + DAY_MS });
+    const confirm = (observedAt: number, sponsorshipId = "S_end") =>
+      repos.entitlements.confirmSponsorships(
+        [{ githubUserId: "1501", sponsorshipId }],
+        () => NOW + 10 * HOUR,
+        observedAt,
+      );
+    const end = (observedAt: number, sponsorshipId = "S_end") =>
+      repos.entitlements.endSponsorship({ sponsorshipId, observedAt, now: NOW + 10 * HOUR });
+
+    await confirm(NOW + 2 * HOUR);
+    // An older read, or another sponsorship's event, ends nothing.
+    expect(await end(NOW + HOUR)).toBe(false);
+    expect(await end(NOW + 3 * HOUR, "S_unknown")).toBe(false);
+    expect(await tierOf(sponsor)).toBe("pro");
+
+    expect(await end(NOW + 4 * HOUR)).toBe(true);
+    expect(await tierOf(sponsor)).toBe("free");
+    expect(await expiryOf(trace)).toBe(NOW + 10 * HOUR + DOWNGRADE_RETENTION_MS);
+    // A sync that read GitHub before the cancellation but writes after it must not bring Pro back.
+    await confirm(NOW + 3 * HOUR);
+    expect(await tierOf(sponsor)).toBe("free");
+    // The same when the row had already ended before the cancellation arrived.
+    expect(await end(NOW + 6 * HOUR)).toBe(true);
+    await confirm(NOW + 5 * HOUR);
+    expect(await tierOf(sponsor)).toBe("free");
+    // Sponsoring again does.
+    await confirm(NOW + 7 * HOUR);
+    expect(await tierOf(sponsor)).toBe("pro");
+  });
+
   it("the Sponsors sync only confirms; a sponsorship ends after 72 hours without confirmation", async () => {
     const sponsor = await seedUser(db);
     await linkGithub(sponsor, "1001");
