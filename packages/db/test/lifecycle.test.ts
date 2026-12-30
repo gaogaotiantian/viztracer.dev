@@ -1,4 +1,4 @@
-import { ListTracesQuerySchema, PENDING_UPLOAD_TTL_MS, toTraceItem } from "@vt/contracts";
+import { ListTracesQuerySchema, PENDING_UPLOAD_TTL_MS, TIER_LIMITS, toTraceItem } from "@vt/contracts";
 import { seedTrace, seedUser } from "@vt/test-fixtures";
 import { describe, expect, it } from "vitest";
 import { createTraceRepo } from "../src/repos/traces";
@@ -113,8 +113,14 @@ describe("owner operations", () => {
       title: "Kept",
       expiresAt: keptUntil,
     });
-    // Over the Free storage quota: refused as a whole, so the title in the same call is not applied either.
-    const big = await seedTrace(db, { ownerId: uid, compressedBytes: 600 * 1024 * 1024 });
+    // A downgraded account may hold Pro-sized traces: 600 MiB in few traces does not stop an extension.
+    const proSized = await seedTrace(db, { ownerId: uid, compressedBytes: 600 * 1024 * 1024 });
+    expect(await repos.traces.extendExpiryOwned(uid, t1.id, {}, NOW + 3)).toMatchObject({
+      expiresAt: keptUntil,
+    });
+    await db.prepare("DELETE FROM traces WHERE id = ?1").bind(proSized).run();
+    // Over the storage limit (only a safety cap today, but still enforced): refused as a whole, so the title in the same call is not applied either.
+    const big = await seedTrace(db, { ownerId: uid, compressedBytes: TIER_LIMITS.free.maxTotalBytes ?? 0 });
     expect(await repos.traces.extendExpiryOwned(uid, t1.id, { title: "Lost" }, NOW + 4 + retention / 2)).toBe(
       "quota_exceeded",
     );

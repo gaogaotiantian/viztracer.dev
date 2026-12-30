@@ -120,7 +120,7 @@ Every error from the app origin is JSON:
 | 400    | `CHECKSUM_MISMATCH`            | `X-Trace-Sha256` does not match the bytes received.                                                            |
 | 413    | `FILE_TOO_LARGE`               | Compressed size is over the limit (`details.maxBytes`).                                                        |
 | 413    | `DECOMPRESSION_LIMIT_EXCEEDED` | The uncompressed size the gzip trailer declares is over `limits.maxRawBytes`.                                  |
-| 403    | `QUOTA_EXCEEDED`               | Trace count or storage quota reached (`details.limit`, `used`, `max`).                                         |
+| 403    | `QUOTA_EXCEEDED`               | Stored trace limit (`details.limit: "traces"`) or storage safety cap (`"storage"`) reached; see `used`, `max`. |
 | 429    | `RATE_LIMITED`                 | With `details.scope`: per-minute limit, retry after `Retry-After` seconds. Without it: the daily upload limit. |
 | 451    | `BLOCKED_HASH`                 | This content was removed by moderation and cannot be uploaded.                                                 |
 | 503    | `GUARDRAIL_ACTIVE`             | Uploads are paused site-wide. Reads and deletes still work.                                                    |
@@ -151,7 +151,7 @@ is signed in.
     "maxCompressedBytes": 20971520,
     "maxUploadsPerDay": 15,
     "maxStoredTraces": 25,
-    "maxTotalBytes": 524288000,
+    "maxTotalBytes": 107374182400,
     "retentionDays": 30,
     "...": "..."
   },
@@ -172,6 +172,9 @@ Timestamps are Unix milliseconds.
 plan name to display, not as an error. The response also carries `tierSource`, `tierVerifiedAt` and
 `githubLinked`, which the website uses; a client can ignore them. On a tier whose traces never expire,
 `limits.retentionDays` is `null`.
+
+`limits.maxTotalBytes` is only a safety cap, above what an account can store within its other limits, so do not
+display it. The limits that matter are `maxStoredTraces` and `maxCompressedBytes`.
 
 ## Upload: `PUT /api/v1/uploads`
 

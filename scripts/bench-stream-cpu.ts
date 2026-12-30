@@ -24,7 +24,7 @@
 //
 // Auth: a registered session cookie (`--session-cookie`) is required above the anonymous cap and for
 // --concurrency > 1. Anonymous mode (`--turnstile-token`) works only up to that cap and counts against the
-// daily anonymous quota (3/day/IP). Every upload counts against the account's daily and storage quotas; pass
+// daily anonymous quota (3/day/IP). Every upload counts against the account's daily upload and stored trace limits; pass
 // --cleanup to delete the uploaded traces afterwards.
 
 import { createHash } from "node:crypto";
@@ -107,7 +107,7 @@ events. An isolate that ran out of memory shows as an event whose "outcome" is "
 A slow upload must finish within ${PENDING_UPLOAD_TTL_MS / 60_000} minutes (the activation deadline).
 Limits to plan for: a run sends 2 + <concurrency> uploads; the route allows 10 per 60 s per account (429 RATE_LIMITED
 above that, so leave a minute between runs), and every upload counts against the account's daily upload limit and,
-until deleted, its storage quota.
+until deleted, its stored trace limit.
 `;
 
 interface Options {

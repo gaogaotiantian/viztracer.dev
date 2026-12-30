@@ -105,7 +105,7 @@ describe("schemas", () => {
 });
 
 describe("tier limits", () => {
-  it("follow one rule: the compressed size is the tier limit, storage is traces x compressed", () => {
+  it("follow one rule: the compressed size is the tier limit, and the storage safety cap stays out of the way", () => {
     const MiB = 1024 * 1024;
     expect(
       (["anonymous", "free", "pro"] as const).map((tier) => TIER_LIMITS[tier].maxCompressedBytes / MiB),
@@ -115,7 +115,11 @@ describe("tier limits", () => {
       expect(limits.maxRawBytes).toBe(512 * MiB);
       expect(approxRawBytes(limits)).toBe(10 * limits.maxCompressedBytes);
       if (limits.maxStoredTraces !== null) {
-        expect(limits.maxTotalBytes).toBe(limits.maxStoredTraces * limits.maxCompressedBytes);
+        // The trace count is always the limit users meet first; storage is only a safety cap.
+        expect(limits.maxTotalBytes).toBe(100 * 1024 * MiB);
+        expect(limits.maxTotalBytes).toBeGreaterThanOrEqual(
+          limits.maxStoredTraces * limits.maxCompressedBytes,
+        );
       }
     }
   });

@@ -5,6 +5,7 @@ import {
   type MeResponse,
   type PrepareResult,
   type ScrubberRequest,
+  STORAGE_SAFETY_CAP_BYTES,
   type UploadResponse,
 } from "@vt/contracts";
 import { act, useEffect, useState } from "react";
@@ -230,19 +231,19 @@ it("explains the stored trace count limit", async () => {
   expect(button("Try again")).toBeNull();
 });
 
-it("explains the storage limit in MB", async () => {
+it("explains a storage limit error without showing the safety cap", async () => {
   const { api, upload, scrubber } = fakes();
   upload.mockRejectedValue(
     new ApiClientError({
       status: 403,
       code: "QUOTA_EXCEEDED",
       message: "Storage quota reached",
-      details: { limit: "storage", used: 480 * 1024 * 1024, max: 500 * 1024 * 1024 },
+      details: { limit: "storage", used: 480 * 1024 * 1024, max: STORAGE_SAFETY_CAP_BYTES },
     }),
   );
   view = await render(userMe, { api, scrubber });
   expect(view.container.textContent).toContain(
-    "Storage limit reached (480 MB of 500 MB used). Delete some traces to upload more.",
+    "Storage limit reached (480 MB used). Delete some traces to upload more.",
   );
 });
 

@@ -49,11 +49,25 @@ export const API_TOKEN_TOUCH_INTERVAL_MS = 60 * 60 * 1000;
 export const TYPICAL_COMPRESSION_RATIO = 10;
 
 /**
+ * `maxTotalBytes` of every registered tier: a safety cap, not a quota users should know about.
+ *
+ * `maxStoredTraces` and `maxCompressedBytes` already bound an account's storage (about 24 GiB on Pro), so a third
+ * limit only confused users. This cap sits well above that and only limits the cost if something goes wrong, such as
+ * a broken trace count check or a mistyped limit. Never show it to users. It must stay at least
+ * `maxStoredTraces * maxCompressedBytes` for every tier (tested), so raise it if a tier outgrows it.
+ *
+ * The enforcement (upload reservation, expiry extension, `QUOTA_EXCEEDED` with `limit: "storage"`) is also kept
+ * because a real quota may return when the tiers are tuned. To bring it back for a tier, set its `maxTotalBytes` to
+ * the quota and show the limit again in the web app's `QuotaMeter`.
+ */
+export const STORAGE_SAFETY_CAP_BYTES = 100 * 1024 ** 3; // 100 GiB
+
+/**
  * How the numbers below are chosen:
  * - `maxCompressedBytes` is the per-tier size limit. Clients check it after compressing; the server enforces it.
  * - `maxRawBytes` is the same safety ceiling for every tier (what the viewer can open). The server only compares
  *   it with the size the gzip trailer declares; official clients measure it.
- * - `maxTotalBytes` is `maxStoredTraces * maxCompressedBytes`, so the trace count is the limit users meet first.
+ * - `maxTotalBytes` is only a safety cap for now: see `STORAGE_SAFETY_CAP_BYTES`.
  */
 export interface TierLimits {
   /** Maximum raw (uncompressed) trace size: MAX_DECOMPRESSED_BYTES_V1 for every tier. */
@@ -86,7 +100,7 @@ export const TIER_LIMITS: Record<TierId, TierLimits> = {
     maxCompressedBytes: 20 * 1024 * 1024, // 20 MiB
     maxUploadsPerDay: 15,
     maxStoredTraces: 25,
-    maxTotalBytes: 25 * 20 * 1024 * 1024, // 500 MiB
+    maxTotalBytes: STORAGE_SAFETY_CAP_BYTES,
     retentionDays: 30,
     defaultVisibility: "private",
     canSetPrivate: true,
@@ -97,7 +111,7 @@ export const TIER_LIMITS: Record<TierId, TierLimits> = {
     maxCompressedBytes: 50 * 1024 * 1024, // 50 MiB
     maxUploadsPerDay: 100,
     maxStoredTraces: 500,
-    maxTotalBytes: 500 * 50 * 1024 * 1024, // about 24 GiB
+    maxTotalBytes: STORAGE_SAFETY_CAP_BYTES,
     retentionDays: null,
     defaultVisibility: "private",
     canSetPrivate: true,

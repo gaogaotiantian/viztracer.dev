@@ -105,7 +105,10 @@ avoids fetching the pinned commit from GitHub. The VizTracer repo is read-only t
   size limit: the browser checks it after compressing and the server enforces it. `maxRawBytes` is one
   ceiling for every tier, compared only with the size the gzip trailer declares, so `traces.raw_bytes` is
   client-supplied: show it, never use it for quota or billing. Show a tier's trace size with
-  `approxRawBytes`, and keep `maxTotalBytes` equal to `maxStoredTraces * maxCompressedBytes`.
+  `approxRawBytes`.
+- The per-account storage limit (`maxTotalBytes`) is only a safety cap on purpose: `STORAGE_SAFETY_CAP_BYTES`
+  (100 GiB), above what any tier's trace count and file limit allow. Keep its enforcement and tests (a real quota
+  may return), and never show it in the UI.
 - A trace that never expires stores `NEVER_EXPIRES_AT` in `traces.expires_at`; the API sends
   `expiresAt: null`. Use `expiryFor` / `expiresAtForApi` from `@vt/contracts`, never the raw number.
 - Logs must never contain share tokens, tickets, delete tokens, access tokens (`vt_pat_…`), cookies,
