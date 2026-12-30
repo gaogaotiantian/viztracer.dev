@@ -166,15 +166,16 @@ export function createUploadRoutes() {
       }
 
       // ---- 3. Stream validation + R2 put (early abort) ----
+      let rawBytes: number;
       try {
-        await streamValidatedUploadToR2({
+        ({ rawBytes } = await streamValidatedUploadToR2({
           bucket: c.env.TRACE_BUCKET,
           body: c.req.raw.body,
           contentLength,
           maxDecompressedBytes: TIER_LIMITS[tierId()].maxRawBytes,
           r2Key,
           sha256Hex: sha256,
-        });
+        }));
       } catch (err) {
         if (!(err instanceof UploadCleanupFailed)) await services.traces.failPendingTrace(id);
         throw err;
@@ -186,6 +187,7 @@ export function createUploadRoutes() {
         shareToken: visibility === "unlisted_link" ? randomToken() : null,
         utcDay: utcDay(now),
         now: services.now(),
+        rawBytes,
       });
       if (!activated.ok) {
         await deleteKeys(c.env.TRACE_BUCKET, [r2Key]);

@@ -8,7 +8,7 @@ export function normalizeUserTier(stored: string): UserTier {
   return (USER_TIERS as readonly string[]).includes(stored) ? (stored as UserTier) : "free";
 }
 
-export const MAX_DECOMPRESSED_BYTES_V1 = 512 * 1024 * 1024; // Absolute v1.0 safety ceiling; uploads use the lower tier raw limit
+export const MAX_DECOMPRESSED_BYTES_V1 = 512 * 1024 * 1024; // Raw-size safety ceiling for every upload, whatever the tier
 export const WASM_WARN_COMPRESSED_BYTES = 60 * 1024 * 1024;
 export const WASM_WARN_RAW_BYTES = 500 * 1024 * 1024;
 export const TICKET_TTL_SECONDS = 300; // 5-minute revocation SLA
@@ -38,8 +38,18 @@ export const API_TOKEN_DEFAULT_EXPIRY_DAYS = 90;
 /** `last_used_at` is refreshed at most once per this interval, so token requests rarely write to D1. */
 export const API_TOKEN_TOUCH_INTERVAL_MS = 60 * 60 * 1000;
 
+/** VizTracer traces compress about 10:1 (measured on its example traces). Only used to describe limits. */
+export const TYPICAL_COMPRESSION_RATIO = 10;
+
+/**
+ * How the numbers below are chosen:
+ * - `maxCompressedBytes` is the per-tier size limit. Clients check it after compressing; the server enforces it.
+ * - `maxRawBytes` is the same safety ceiling for every tier (what the viewer can open). The server only compares
+ *   it with the size the gzip trailer declares; official clients measure it.
+ * - `maxTotalBytes` is `maxStoredTraces * maxCompressedBytes`, so the trace count is the limit users meet first.
+ */
 export interface TierLimits {
-  /** Maximum raw (uncompressed) trace size, never above MAX_DECOMPRESSED_BYTES_V1. */
+  /** Maximum raw (uncompressed) trace size: MAX_DECOMPRESSED_BYTES_V1 for every tier. */
   readonly maxRawBytes: number;
   readonly maxCompressedBytes: number;
   readonly maxUploadsPerDay: number;
@@ -54,8 +64,8 @@ export interface TierLimits {
 
 export const TIER_LIMITS: Record<TierId, TierLimits> = {
   anonymous: {
-    maxRawBytes: 50 * 1024 * 1024,
-    maxCompressedBytes: 10 * 1024 * 1024, // 10 MiB
+    maxRawBytes: MAX_DECOMPRESSED_BYTES_V1,
+    maxCompressedBytes: 5 * 1024 * 1024, // 5 MiB
     maxUploadsPerDay: 3,
     maxStoredTraces: null,
     maxTotalBytes: null,
@@ -65,29 +75,33 @@ export const TIER_LIMITS: Record<TierId, TierLimits> = {
     canExtendExpiry: false,
   },
   free: {
-    maxRawBytes: 200 * 1024 * 1024,
-    maxCompressedBytes: 25 * 1024 * 1024, // 25 MiB
+    maxRawBytes: MAX_DECOMPRESSED_BYTES_V1,
+    maxCompressedBytes: 20 * 1024 * 1024, // 20 MiB
     maxUploadsPerDay: 15,
     maxStoredTraces: 25,
-    maxTotalBytes: 500 * 1024 * 1024, // 500 MiB
+    maxTotalBytes: 25 * 20 * 1024 * 1024, // 500 MiB
     retentionDays: 30,
     defaultVisibility: "private",
     canSetPrivate: true,
     canExtendExpiry: true,
   },
   pro: {
-    // Per-file limits stay at Free's until the upload stream is reworked and benchmarked (PLAN §14.7).
-    maxRawBytes: 200 * 1024 * 1024,
-    maxCompressedBytes: 25 * 1024 * 1024, // 25 MiB
+    maxRawBytes: MAX_DECOMPRESSED_BYTES_V1,
+    maxCompressedBytes: 50 * 1024 * 1024, // 50 MiB
     maxUploadsPerDay: 100,
     maxStoredTraces: 500,
-    maxTotalBytes: 50 * 1024 * 1024 * 1024, // 50 GiB
+    maxTotalBytes: 500 * 50 * 1024 * 1024, // about 24 GiB
     retentionDays: null,
     defaultVisibility: "private",
     canSetPrivate: true,
     canExtendExpiry: false,
   },
 };
+
+/** About how large a trace's JSON is when it just fits `limits`: what users are shown as the trace size. */
+export function approxRawBytes(limits: TierLimits): number {
+  return Math.min(limits.maxCompressedBytes * TYPICAL_COMPRESSION_RATIO, limits.maxRawBytes);
+}
 
 /** Paid tiers: their usage is not counted against the Upload Cost Guardrail. */
 export function isPaidTier(tier: TierId): boolean {

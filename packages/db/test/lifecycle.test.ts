@@ -72,6 +72,14 @@ describe("owner operations", () => {
     }
     await repos.users.setStatus(uid, "active", NOW);
     expect(await open()).toBe(trace.id);
+    // Only an active owner serves a link: not one being deleted, one in a status this build does not know,
+    // or one with no profile at all.
+    for (const status of ["deleting", "frozen"]) {
+      await db.prepare("UPDATE user_profiles SET status = ?2 WHERE user_id = ?1").bind(uid, status).run();
+      expect(await open()).toBeUndefined();
+    }
+    await db.prepare("DELETE FROM user_profiles WHERE user_id = ?1").bind(uid).run();
+    expect(await open()).toBeUndefined();
   });
 
   it("find/list/update/rotate, visibility toggles share token, extend never shortens", async () => {
@@ -116,6 +124,11 @@ describe("owner operations", () => {
     });
     await db.prepare("DELETE FROM traces WHERE id = ?1").bind(big).run();
     expect(await repos.traces.extendExpiryOwned(other, t1.id, {}, NOW)).toBeNull();
+    // A visibility this build does not know is "no such trace", not a quota error, and stays untouched.
+    await db.prepare("UPDATE traces SET visibility = 'team' WHERE id = ?1").bind(t1.id).run();
+    expect(await repos.traces.extendExpiryOwned(uid, t1.id, { title: "Lost" }, NOW + 5)).toBeNull();
+    await db.prepare("UPDATE traces SET visibility = 'unlisted_link' WHERE id = ?1").bind(t1.id).run();
+    expect(await repos.traces.findById(t1.id)).toMatchObject({ title: "Kept" });
 
     const priv = await repos.traces.updateOwned(uid, t1.id, { visibility: "private" }, NOW + 5);
     expect(priv?.shareToken).toBeNull();

@@ -162,9 +162,9 @@ it("does not offer retry when the compressed trace is too large", async () => {
   });
   view = await render(anonMe, { api, scrubber });
   expect(view.container.textContent).toContain(
-    "This trace is 10 MB after compression, over the 10 MB compressed limit.",
+    "This trace is 5 MB after compression, over the 5 MB compressed limit.",
   );
-  expect(view.container.textContent).toContain("Sign in for free to upload traces up to 200 MB.");
+  expect(view.container.textContent).toContain("Sign in for free to upload traces up to 20 MB compressed.");
   expect(button("Sign in for free")).not.toBeNull();
   expect(button("Try again")).toBeNull();
   expect(upload).not.toHaveBeenCalled();
@@ -400,9 +400,9 @@ it("waits for a current token if verification expires during preparation", async
   expect(upload.mock.calls[0]?.[0].turnstileToken).toBe("current-token");
 });
 
-it("inspects with the tier raw limit and invites anonymous users to sign in before preparing or uploading", async () => {
+it("stops at the raw-size ceiling before preparing or uploading, without a sign-in prompt", async () => {
   const { api, upload, scrubber } = fakes();
-  const message = "This trace is larger than the 50 MB limit for uncompressed traces.";
+  const message = "This trace is larger than the 512 MB limit for uncompressed traces.";
   scrubber.inspect.mockImplementation(() => ({
     promise: Promise.reject(new ScrubberClientError("DECOMPRESSION_LIMIT_EXCEEDED", message)),
     cancel() {},
@@ -410,8 +410,8 @@ it("inspects with the tier raw limit and invites anonymous users to sign in befo
   view = await render(anonMe, { api, scrubber });
   expect(scrubber.inspect.mock.calls[0]?.[2]).toBe(anonMe.limits.maxRawBytes);
   expect(view.container.textContent).toContain(message);
-  expect(view.container.textContent).toContain("Sign in for free to upload traces up to 200 MB.");
-  expect(button("Sign in for free")).not.toBeNull();
+  // The ceiling is the same for every tier: signing in would not help.
+  expect(button("Sign in for free")).toBeNull();
   expect(button("Try again")).toBeNull();
   expect(scrubber.prepare).not.toHaveBeenCalled();
   expect(upload).not.toHaveBeenCalled();

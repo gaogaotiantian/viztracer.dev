@@ -15,15 +15,15 @@
 //      of some or all of them (a slow client); --raw-mib pads the trace with compressible filler up to a raw size.
 //      Together they cover what must hold before a tier's per-file cap is raised (PLAN §14.7): many large uploads in
 //      one 128 MB isolate, uploads that stay open for minutes, and the largest raw size. (The server does not
-//      decompress an upload; it compares the raw size the gzip trailer declares with the tier's raw cap.)
+//      decompress an upload; it compares the raw size the gzip trailer declares with the raw-size ceiling.)
 //   3. CPU-ms and memory are NOT visible from the client. The script prints the X-Request-Id to find the request in
 //      Workers Logs (or `wrangler tail`) and the exact steps to read the `cpuTime` and `outcome` fields.
 //
-// Sizes go up to 90 MiB compressed / 500 MiB raw, the planned Pro cap, whatever the deployed tier limits
-// are: a body above the account's current cap is expected to be refused with 413 until that cap is raised.
+// Sizes go up to 90 MiB compressed / 500 MiB raw, above every tier's cap, so a higher cap can be tried before
+// TIER_LIMITS changes: a body above the account's current cap is expected to be refused with 413.
 //
-// Auth: a registered session cookie (`--session-cookie`) is required above the anonymous 10 MiB cap and for
-// --concurrency > 1. Anonymous mode (`--turnstile-token`) works only for --size-mib <= 10 and counts against the
+// Auth: a registered session cookie (`--session-cookie`) is required above the anonymous cap and for
+// --concurrency > 1. Anonymous mode (`--turnstile-token`) works only up to that cap and counts against the
 // daily anonymous quota (3/day/IP). Every upload counts against the account's daily and storage quotas; pass
 // --cleanup to delete the uploaded traces afterwards.
 
@@ -69,8 +69,11 @@ function readViewUrl(body: unknown): (TicketResponse | PublicShareResponse)["vie
 
 const MIB = 1024 * 1024;
 const ANON_MAX_MIB = TIER_LIMITS.anonymous.maxCompressedBytes / MIB;
-// The planned Pro per-file cap (PLAN §14.7). Local on purpose: the benchmark has to run before TIER_LIMITS is raised.
+// Above every tier's cap on purpose (one request body can be about 100 MB): a higher cap is benchmarked before
+// TIER_LIMITS is raised.
 const BENCH_MAX_MIB = 90;
+// The generated body comes out just under the requested size, so the Free cap itself is a safe default.
+const DEFAULT_MIB = TIER_LIMITS.free.maxCompressedBytes / MIB;
 const BENCH_MAX_RAW_MIB = 500;
 // The upload route allows 10 requests per 60 s per account (RL_UPLOAD); a run sends 2 checksum uploads first.
 const MAX_CONCURRENCY = 8;
@@ -83,7 +86,7 @@ Required:
   --viewer-origin <url>     Viewer origin, e.g. https://viewer.staging.example
 
 Options:
-  --size-mib <n>            Approximate gzip upload size in MiB (default 25; 1..${BENCH_MAX_MIB})
+  --size-mib <n>            Approximate gzip upload size in MiB (default ${DEFAULT_MIB}, the Free cap; 1..${BENCH_MAX_MIB})
   --raw-mib <n>             Pad the trace with compressible filler to n MiB uncompressed (up to ${BENCH_MAX_RAW_MIB}; default:
                             no padding, about 1.33 x --size-mib)
   --concurrency <n>         Send n uploads of the same body at the same time (default 1; 1..${MAX_CONCURRENCY})
@@ -166,7 +169,7 @@ function parseArgs(argv: string[]): Options | "help" {
     }
     return value;
   };
-  const sizeMib = intOption("size-mib", 25, 1, BENCH_MAX_MIB);
+  const sizeMib = intOption("size-mib", DEFAULT_MIB, 1, BENCH_MAX_MIB);
   const rawMib = values.has("raw-mib") ? intOption("raw-mib", 0, 1, BENCH_MAX_RAW_MIB) : null;
   const concurrency = intOption("concurrency", 1, 1, MAX_CONCURRENCY);
   const slowKibPerSec = values.has("slow-kib-per-sec")
@@ -499,7 +502,7 @@ async function main(): Promise<void> {
   const tierCap = (opts.sessionCookie ? TIER_LIMITS.free : TIER_LIMITS.anonymous).maxCompressedBytes;
   if (gz.byteLength > tierCap) {
     console.log(
-      `note: this body is above the ${tierCap / MIB} MiB cap in this checkout's TIER_LIMITS; the server answers 413 PAYLOAD_TOO_LARGE unless its cap for this account is higher`,
+      `note: this body is above the ${tierCap / MIB} MiB cap in this checkout's TIER_LIMITS; the server answers 413 FILE_TOO_LARGE unless its cap for this account is higher`,
     );
   }
   if (opts.slowKibPerSec !== null) {

@@ -194,7 +194,7 @@ export function UploadPanel({
       operationRef.current = operation;
       const isAnonymous = me.user === null;
       const privacy = isAnonymous ? DEFAULT_PRIVACY_OPTIONS : choices;
-      const signInMessage = `Sign in for free to upload traces up to ${formatBytes(TIER_LIMITS.free.maxRawBytes)}.`;
+      const signInMessage = `Sign in for free to upload traces up to ${formatBytes(TIER_LIMITS.free.maxCompressedBytes)} compressed.`;
       try {
         const scrubber = deps.scrubber ?? getScrubberClient();
         setStage({ kind: "working", label: "Checking trace", percent: 0 });
@@ -295,13 +295,11 @@ export function UploadPanel({
             error instanceof ApiClientError
               ? ["INTERNAL_ERROR", "CHECKSUM_MISMATCH", "TURNSTILE_FAILED"].includes(error.code)
               : !(error instanceof ScrubberClientError);
-          const rawLimitExceeded =
-            (error instanceof ScrubberClientError || error instanceof ApiClientError) &&
-            error.code === "DECOMPRESSION_LIMIT_EXCEEDED";
           const rateLimited = error instanceof ApiClientError && error.code === "RATE_LIMITED";
           const shortTermLimit = rateLimited && error.details !== undefined && "scope" in error.details;
           const dailyLimit = rateLimited && !shortTermLimit;
-          const signIn = isAnonymous && (rawLimitExceeded || dailyLimit);
+          // The raw-size ceiling is the same for every tier, so signing in only helps with the daily limit.
+          const signIn = isAnonymous && dailyLimit;
           const network =
             error instanceof TypeError || (error instanceof Error && /network|fetch/i.test(error.message));
           let message = errorMessage(error);
@@ -329,8 +327,6 @@ export function UploadPanel({
             }
           } else if (network) {
             message = "Check your connection and try again.";
-          } else if (signIn) {
-            message = `${message} ${signInMessage}`;
           }
           setStage({
             kind: "error",

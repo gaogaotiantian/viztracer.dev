@@ -44,7 +44,7 @@ export const traces = sqliteTable(
     shareToken: text("share_token").unique(), // 128-bit base64url; NULL unless active + unlisted_link
     anonDeleteHash: text("anon_delete_hash"),
     compressedBytes: integer("compressed_bytes").notNull(),
-    rawBytes: integer("raw_bytes"), // uncompressed size measured by the upload stream; set at activation
+    rawBytes: integer("raw_bytes"), // uncompressed size the upload declared (not measured); set at activation
     sha256: text("sha256").notNull(),
     hasSourceCode: integer("has_source_code").notNull().default(0),
     isScrubbed: integer("is_scrubbed").notNull().default(0),
