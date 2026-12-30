@@ -8,9 +8,10 @@
 #
 # --git-ref  extracts src/viztracer/web_dist via `git archive <sha>` (never reads a working tree).
 #            A local path is used directly; a URL is shallow-fetched into a temp repo.
-# --pypi     downloads the published viztracer wheel and extracts viztracer/web_dist.
+# --pypi     uses python3 -m pip to download the wheel and extract web_dist and NOTICE.txt.
+#            VizTracer 2.0.0 requires Python 3.11+ with a compatible wheel.
 # --from-pin re-syncs the source pinned in apps/viewer/perfetto-version.json. Set
-#            VIZTRACER_REPO=<local clone> to avoid fetching the pinned repo URL.
+#            VIZTRACER_REPO=<local clone> to override the repo URL for Git pins only.
 #
 # Post-processing: verifies LICENSE, deletes <ver>/assets/catapult_trace_viewer.{html,js},
 # asserts every file < 25 MiB, retains the immediately previous v* version directory, and
@@ -94,6 +95,13 @@ with zipfile.ZipFile(wheel) as z:
         os.makedirs(os.path.dirname(out), exist_ok=True)
         with z.open(n) as src, open(out, "wb") as dst:
             dst.write(src.read())
+    # Wheels package the repository-level notice alongside the distribution licenses.
+    notices = [n for n in z.namelist() if n.endswith(".dist-info/licenses/NOTICE.txt")]
+    if len(notices) == 1:
+        with open(os.path.join(stage, "NOTICE.txt"), "wb") as dst:
+            dst.write(z.read(notices[0]))
+    if not os.path.isfile(os.path.join(stage, "NOTICE.txt")):
+        sys.exit("wheel is missing NOTICE.txt")
 PY
   SOURCE_JSON="{\"type\":\"pypi\",\"package\":\"viztracer\",\"version\":\"$PYPI_VERSION\",\"path\":\"viztracer/web_dist\"}"
 fi

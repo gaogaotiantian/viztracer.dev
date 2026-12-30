@@ -81,7 +81,7 @@ jobs:
           path: apps/viewer/public/perfetto
           key: perfetto-${{ hashFiles('apps/viewer/perfetto-version.json') }}
 
-      - name: Sync pinned Perfetto UI from public GitHub
+      - name: Sync pinned Perfetto UI
         if: steps.perfetto-cache.outputs.cache-hit != 'true'
         run: pnpm sync:perfetto
 
@@ -130,7 +130,7 @@ jobs:
           path: apps/viewer/public/perfetto
           key: perfetto-${{ hashFiles('apps/viewer/perfetto-version.json') }}
 
-      - name: Sync pinned Perfetto UI from public GitHub
+      - name: Sync pinned Perfetto UI
         if: steps.perfetto-cache.outputs.cache-hit != 'true'
         run: pnpm sync:perfetto
 
