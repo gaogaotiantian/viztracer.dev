@@ -92,11 +92,9 @@ export function createTraceRoutes(): Hono<CoreEnv> {
       ? await traces.extendExpiryOwned(user.id, id, meta, now())
       : await traces.updateOwned(user.id, id, meta, now());
     if (rec === "quota_exceeded") {
-      throw new ApiError(
-        "QUOTA_EXCEEDED",
-        "Expiry cannot be extended while the account is over its trace or storage limit",
-        { limit: "extend_expiry" },
-      );
+      throw new ApiError("QUOTA_EXCEEDED", "Expiry cannot be extended while the account is over its limits", {
+        limit: "extend_expiry",
+      });
     }
     if (!rec) throw new ApiError("NOT_FOUND", "Trace not found");
     const body: PatchTraceResponse = { trace: toTraceItem(rec, c.env.APP_ORIGIN) };

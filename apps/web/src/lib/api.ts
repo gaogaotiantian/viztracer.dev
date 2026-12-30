@@ -18,7 +18,7 @@ const MESSAGES: Record<ErrorCode, string> = {
     "Scrubbing requires a trace from VizTracer 2.0.0 or newer. Upgrade VizTracer and re-record.",
   CHECKSUM_MISMATCH: "The upload was corrupted in transit. Please try again.",
   FILE_TOO_LARGE: "The compressed trace exceeds your upload size limit.",
-  QUOTA_EXCEEDED: "You've reached your storage quota. Delete some traces and try again.",
+  QUOTA_EXCEEDED: "You've reached your account's limit. Delete some traces and try again.",
   BLOCKED_HASH: "This content can't be uploaded.",
   TURNSTILE_FAILED: "Bot verification failed. Please retry the challenge.",
   RATE_LIMITED: "Too many requests. Please try again later.",

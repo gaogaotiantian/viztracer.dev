@@ -97,6 +97,8 @@ it("the dashboard shows Pro traces as never expiring, and explains an account le
   expect(view.container.querySelector("tbody")?.textContent).toContain("Never");
   expect(view.container.querySelector("tbody")?.textContent).not.toContain("Extend");
   expect(view.byTestId("quota-meter")?.textContent).toContain("never expire");
+  // Storage is shown as usage only: its limit is a safety cap users never see.
+  expect(view.byTestId("quota-meter")?.textContent).toMatch(/Storage used: [\d.]+ [KMG]?BTraces:/);
   expect(view.container.textContent).not.toContain("over the Free limits");
   view.unmount();
 

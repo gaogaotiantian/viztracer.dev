@@ -4,23 +4,13 @@ import { Card } from "./ui";
 
 export function QuotaMeter({ me }: { me: MeResponse }) {
   const { usage, limits } = me;
-  const maxBytes = limits.maxTotalBytes;
-  const pct = maxBytes ? Math.min(100, (usage.usedBytes / maxBytes) * 100) : 0;
   return (
     <Card data-testid="quota-meter">
       <div className="mb-2 flex flex-wrap justify-between gap-2 text-sm">
-        <div className="min-w-40 flex-1">
-          <span>
-            Storage: <strong>{formatBytes(usage.usedBytes)}</strong>
-            {maxBytes ? ` of ${formatBytes(maxBytes)}` : ""}
-          </span>
-          <div className="mt-2 h-2 overflow-hidden rounded bg-slate-200" aria-hidden="true">
-            <div
-              className={`h-full ${pct > 90 ? "bg-red-600" : "bg-teal-600"}`}
-              style={{ width: `${pct}%` }}
-            />
-          </div>
-        </div>
+        {/* No maximum shown: it is only a safety cap (STORAGE_SAFETY_CAP_BYTES in @vt/contracts). */}
+        <span>
+          Storage used: <strong>{formatBytes(usage.usedBytes)}</strong>
+        </span>
         <span>
           Traces: <strong>{usage.traceCount}</strong>
           {limits.maxStoredTraces !== null ? ` / ${limits.maxStoredTraces}` : ""}

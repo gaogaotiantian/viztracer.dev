@@ -313,7 +313,7 @@ export function UploadPanel({
             const details = error.details;
             const used = details?.used;
             const max = details?.max;
-            message = "You've reached a trace or storage limit. Delete some traces to upload more.";
+            message = "You've reached your trace limit. Delete some traces to upload more.";
             if (typeof used === "number" && typeof max === "number") {
               if (details?.limit === "traces") {
                 const tier = me.user ? `the ${me.user.tier} tier` : "your tier";
@@ -322,7 +322,8 @@ export function UploadPanel({
                   message += ` Pro keeps ${TIER_LIMITS.pro.maxStoredTraces}, and they never expire.`;
                 }
               } else if (details?.limit === "storage") {
-                message = `Storage limit reached (${formatBytes(used)} of ${formatBytes(max)} used). Delete some traces to upload more.`;
+                // Not expected: the storage limit is only a safety cap (STORAGE_SAFETY_CAP_BYTES), so don't show it.
+                message = `Storage limit reached (${formatBytes(used)} used). Delete some traces to upload more.`;
               }
             }
           } else if (network) {
