@@ -144,9 +144,9 @@ export function PlansPage() {
         Local viewing has no upload limits.
       </p>
       <p className="mx-auto max-w-2xl text-center text-sm leading-relaxed text-slate-600">
-        Pro follows your GitHub sponsorship: sign in with GitHub (or connect it in Settings), and Pro turns on
-        within an hour of sponsoring. If the sponsorship ends, the account returns to Free and every trace is
-        kept for another 60 days.
+        Pro follows your GitHub sponsorship: sign in with GitHub (or connect it in Settings), and Pro normally
+        turns on within a few minutes of sponsoring. If the sponsorship ends, the account returns to Free and
+        every trace is kept for another 60 days.
       </p>
     </div>
   );

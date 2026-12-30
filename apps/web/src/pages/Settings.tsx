@@ -13,6 +13,7 @@ import {
   SectionTitle,
   textLink,
 } from "../components/ui";
+import { ISSUES_URL } from "../config";
 import { api, errorMessage } from "../lib/api";
 import { connectGithub, GITHUB_LINK_PARAM } from "../lib/auth";
 import { formatDate } from "../lib/format";
@@ -166,7 +167,7 @@ function Plan({
           </a>{" "}
           at ${SPONSORS_MIN_MONTHLY_CENTS / 100} a month or more to get Pro: your traces never expire.{" "}
           {user.githubLinked
-            ? "Pro turns on within an hour of sponsoring, or check now."
+            ? "Pro normally turns on within a few minutes of sponsoring. If it hasn't, check now."
             : "Connect the GitHub account you sponsor with so we can find the sponsorship."}
         </p>
       )}
@@ -187,6 +188,15 @@ function Plan({
       {result && (
         <p role="status" className="text-sm text-slate-700">
           {result}
+        </p>
+      )}
+      {user.tier !== "pro" && user.githubLinked && (
+        <p className="text-sm text-slate-600">
+          Sponsored but still on Free?{" "}
+          <a href={ISSUES_URL} target="_blank" rel="noopener noreferrer" className={textLink}>
+            Open an issue on GitHub
+          </a>
+          . Issues are public, so leave out payment details.
         </p>
       )}
     </Card>

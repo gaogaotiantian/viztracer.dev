@@ -477,8 +477,21 @@ export interface EntitlementRepo {
    * Confirm sponsorships: for each one whose GitHub account is linked to a user, upsert the `github_sponsors` row
    * (owner resolved from `accounts` inside the statement, `last_verified_at` only moves forward). Never ends a row;
    * revocation is by age, in {@link repair}. Returns how many matched a user.
+   *
+   * `observedAt` is when the sync started reading GitHub (default: the write time) and becomes `last_verified_at`. An
+   * ended row is reactivated only by an observation newer than the one that ended it.
    */
-  confirmSponsorships(sponsorships: ConfirmedSponsorship[], clock: () => number): Promise<number>;
+  confirmSponsorships(
+    sponsorships: ConfirmedSponsorship[],
+    clock: () => number,
+    observedAt?: number,
+  ): Promise<number>;
+  /**
+   * End one sponsorship that a signed webhook event and a complete GitHub read started at `observedAt` both say is
+   * over. A row confirmed by a read that started at or after `observedAt` is left alone; an
+   * already-ended row only gets the newer stamp. True if the sponsorship has a row and it is now ended by this call.
+   */
+  endSponsorship(input: { sponsorshipId: string; observedAt: number; now: number }): Promise<boolean>;
   /** Admin grant, with its audit row. Null if the user has no profile. */
   grantManual(input: {
     userId: string;
@@ -559,6 +572,8 @@ export const SYSTEM_CONFIG_KEYS = {
   lastReconcile: "last_reconcile",
   /** Throttle stamp of the GitHub Sponsors sync (PLAN §14.7). */
   sponsorsSync: "sponsors_sync",
+  /** Stamp of the last daily Sponsors sync that passed every check (PLAN §14.7). */
+  sponsorsDailySync: "sponsors_daily_sync",
 } as const;
 
 export interface ModerationRepo {

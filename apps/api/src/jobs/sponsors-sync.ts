@@ -1,8 +1,10 @@
 // GitHub Sponsors → Pro entitlements (PLAN §14.7).
 //
-// The sync only ever CONFIRMS sponsorships. It never ends one: a `github_sponsors` entitlement ends when no run has
-// confirmed it for 72 hours (`EntitlementRepo.repair`). A bad response, a wrong token or an outage therefore cannot
-// remove anyone's Pro, and overlapping runs (Cron + "check now") are harmless.
+// Three triggers run the same sync: the Sponsors webhook (normally within seconds), the Cron once a day, and the user's
+// "check now". The sync only ever CONFIRMS sponsorships: a `github_sponsors` entitlement ends when no run has confirmed
+// it for 72 hours (`EntitlementRepo.repair`). A bad response, a wrong token or an outage therefore cannot remove
+// anyone's Pro, and overlapping runs are harmless. The one exception is `recheck`: the sponsorship named by a signed
+// webhook event ends at once if a complete read of GitHub agrees that it no longer qualifies.
 import { type ConfirmedSponsorship, SPONSORS_MIN_MONTHLY_CENTS } from "@vt/contracts";
 import type { AppEnv, AppServices } from "@vt/contracts/env";
 import { z } from "zod";
@@ -60,6 +62,16 @@ const PageSchema = z.object({
 
 export type SponsorsEnv = Pick<AppEnv, "GITHUB_SPONSORS_TOKEN" | "GITHUB_SPONSORS_MAINTAINER_ID">;
 
+/** A sponsorship a signed webhook event says was cancelled or changed tier. */
+export interface SponsorshipRecheck {
+  sponsorshipId: string;
+  /**
+   * What GitHub's list must show to end it. A cancelled one is simply gone. After a tier change it must still be
+   * there, not qualifying: a list that briefly omits a paying sponsor is no proof, and events can arrive late.
+   */
+  absenceIsProof: boolean;
+}
+
 export type SponsorsSyncResult =
   | { status: "off" }
   | {
@@ -70,6 +82,8 @@ export type SponsorsSyncResult =
       confirmed: number;
       /** Nodes that could not be read: never treated as qualifying, and reported as a Cron anomaly. */
       unreadable: number;
+      /** Only with `recheck`: whether that sponsorship's entitlement was ended. */
+      ended?: boolean;
     }
   | { status: "failed"; reason: string };
 
@@ -96,8 +110,9 @@ function qualifies(node: z.infer<typeof NodeSchema>): ConfirmedSponsorship | "un
 export async function fetchQualifyingSponsorships(
   env: SponsorsEnv,
   fetchImpl: typeof fetch = fetch,
-): Promise<{ sponsorships: ConfirmedSponsorship[]; unreadable: number }> {
+): Promise<{ sponsorships: ConfirmedSponsorship[]; notQualifying: Set<string>; unreadable: number }> {
   const sponsorships: ConfirmedSponsorship[] = [];
+  const notQualifying = new Set<string>();
   let unreadable = 0;
   let cursor: string | null = null;
   for (let page = 0; page < MAX_PAGES; page++) {
@@ -131,9 +146,10 @@ export async function fetchQualifyingSponsorships(
       const hit = qualifies(node.data);
       if (hit === "unreadable") unreadable++;
       else if (hit) sponsorships.push(hit);
+      else notQualifying.add(node.data.id);
     }
     const { hasNextPage, endCursor } = viewer.sponsorshipsAsMaintainer.pageInfo;
-    if (!hasNextPage) return { sponsorships, unreadable };
+    if (!hasNextPage) return { sponsorships, notQualifying, unreadable };
     if (!endCursor) throw new Error("GitHub pagination returned no cursor");
     cursor = endCursor;
   }
@@ -143,14 +159,33 @@ export async function fetchQualifyingSponsorships(
 export async function runSponsorsSync(
   env: SponsorsEnv,
   services: Pick<AppServices, "entitlements" | "obs" | "now">,
-  opts: { fetch?: typeof fetch } = {},
+  opts: { fetch?: typeof fetch; recheck?: SponsorshipRecheck } = {},
 ): Promise<SponsorsSyncResult> {
   if (!sponsorsConfigured(env)) return { status: "off" };
   try {
-    const { sponsorships, unreadable } = await fetchQualifyingSponsorships(env, opts.fetch);
-    const confirmed = await services.entitlements.confirmSponsorships(sponsorships, services.now);
-    services.obs.log("info", "sponsors_sync", { qualifying: sponsorships.length, confirmed, unreadable });
-    return { status: "ok", qualifying: sponsorships.length, confirmed, unreadable };
+    // Orders overlapping runs: what counts is when each started reading GitHub, not when it got to write.
+    const observedAt = services.now();
+    const { sponsorships, notQualifying, unreadable } = await fetchQualifyingSponsorships(env, opts.fetch);
+    const confirmed = await services.entitlements.confirmSponsorships(sponsorships, services.now, observedAt);
+    const result: SponsorsSyncResult = {
+      status: "ok",
+      qualifying: sponsorships.length,
+      confirmed,
+      unreadable,
+    };
+    if (opts.recheck) {
+      const { sponsorshipId, absenceIsProof } = opts.recheck;
+      const over =
+        notQualifying.has(sponsorshipId) ||
+        (absenceIsProof && !sponsorships.some((s) => s.sponsorshipId === sponsorshipId));
+      // An unreadable node could be this very sponsorship, so then only the 72-hour rule may end it.
+      result.ended =
+        unreadable === 0 &&
+        over &&
+        (await services.entitlements.endSponsorship({ sponsorshipId, observedAt, now: services.now() }));
+    }
+    services.obs.log("info", "sponsors_sync", { ...result });
+    return result;
   } catch (err) {
     const reason = err instanceof Error ? err.message.slice(0, 200) : "failed";
     services.obs.log("warn", "sponsors_sync_failed", { reason });

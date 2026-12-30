@@ -72,6 +72,8 @@ export const RATE_LIMIT_POLICY = {
   "device:poll": { binding: "RL_API", key: ipKey },
   "device:verify": { binding: "RL_UPLOAD", key: userKey },
   "device:decide": { binding: "RL_UPLOAD", key: userKey },
+  // GitHub is the only caller; this bounds replays of a captured delivery (PLAN §14.7).
+  "webhook:sponsors": { binding: "RL_API", key: ipKey },
   me: { binding: "RL_API", key: ipKey },
   "me:delete": { binding: "RL_UPLOAD", key: userKey },
   "entitlements:refresh": { binding: "RL_UPLOAD", key: userKey },

@@ -26,6 +26,13 @@ export const SPONSORS_UNCONFIRMED_GRACE_MS = 72 * 60 * 60 * 1000;
 export const SPONSORS_MIN_MONTHLY_CENTS = 700;
 /** "Check now" runs the sync at most this often, for everyone together. */
 export const SPONSORS_REFRESH_MIN_INTERVAL_MS = 60 * 1000;
+/**
+ * The hourly Cron runs the Sponsors sync only when its last good one is at least this old: once a day, half an hour
+ * short of 24 so that Cron jitter never skips a day. The webhook is the normal path; this catches missed deliveries.
+ */
+export const SPONSORS_DAILY_SYNC_INTERVAL_MS = 23.5 * 60 * 60 * 1000;
+/** Largest webhook delivery we read. Sponsorship events are a few KiB. */
+export const SPONSORS_WEBHOOK_MAX_BYTES = 256 * 1024;
 export const SPONSORS_URL = "https://github.com/sponsors/gaogaotiantian";
 /** Safe page size for every Cron loop (PLAN §13.2D). */
 export const CRON_BATCH_SIZE = 50;

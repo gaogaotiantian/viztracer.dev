@@ -58,6 +58,7 @@ export const ROUTE_PATTERNS = {
   auth: "/api/auth/*",
   me: "/api/v1/me",
   meEntitlementsRefresh: "/api/v1/me/entitlements/refresh",
+  githubSponsorsWebhook: "/api/v1/webhooks/github-sponsors",
   tokens: "/api/v1/tokens",
   token: "/api/v1/tokens/:id",
   deviceCode: "/api/v1/device/code",
@@ -91,6 +92,7 @@ const e = encodeURIComponent;
 export const apiPaths = {
   me: () => "/api/v1/me",
   meEntitlementsRefresh: () => "/api/v1/me/entitlements/refresh",
+  githubSponsorsWebhook: () => "/api/v1/webhooks/github-sponsors",
   tokens: () => "/api/v1/tokens",
   token: (id: string) => `/api/v1/tokens/${e(id)}`,
   deviceCode: () => "/api/v1/device/code",

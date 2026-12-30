@@ -6,11 +6,17 @@ import {
   type DeletedTraceInfo,
   PENDING_UPLOAD_TTL_MS,
   type PurgeCandidate,
+  SPONSORS_DAILY_SYNC_INTERVAL_MS,
   SYSTEM_CONFIG_KEYS,
 } from "@vt/contracts";
 import type { AppEnv, AppServices } from "@vt/contracts/env";
 import { deleteKeys } from "@vt/storage";
-import { runSponsorsSync, type SponsorsEnv, type SponsorsSyncResult } from "./sponsors-sync";
+import {
+  runSponsorsSync,
+  type SponsorsEnv,
+  type SponsorsSyncResult,
+  sponsorsConfigured,
+} from "./sponsors-sync";
 
 export type ReconcileServices = Pick<AppServices, "traces" | "moderation" | "obs" | "now"> &
   Partial<Pick<AppServices, "deviceCodes" | "entitlements">>;
@@ -37,8 +43,8 @@ export interface ReconcileReport {
   prunedHourlyCounters: number;
   /** Abandoned CLI login codes (PLAN §14.6). */
   prunedDeviceCodes: number;
-  /** GitHub Sponsors sync and the entitlement repair (PLAN §14.7). */
-  sponsors: SponsorsSyncResult;
+  /** GitHub Sponsors sync (once a day; `not_due` in between) and the hourly entitlement repair (PLAN §14.7). */
+  sponsors: SponsorsSyncResult | { status: "not_due" };
   entitlements: { ended: number; tierChanges: number; tracesAdjusted: number };
   orphans: { scanned: number; unknown: number; sample: string[]; truncated: boolean };
   quotaDrift: { count: number; sample: { userId: string; cachedBytes: number; actualBytes: number }[] };
@@ -101,11 +107,19 @@ export async function runReconcile(
     return done;
   };
 
-  // 0. Pro entitlements (PLAN §14.7), before any expiry work. The sync only confirms sponsorships; the repair ends
+  // 0. Pro entitlements (PLAN §14.7), before any expiry work. The sync is the daily safety net behind the webhook. It
+  //    is stamped only when every check below passes, so a failed one is retried every hour. The repair ends
   //    overdue grants and fixes cached tiers and trace expiries, and runs even when GitHub or its token is unavailable.
   const entitlements = services.entitlements;
   if (entitlements) {
     await step("sponsors_sync", async () => {
+      if (sponsorsConfigured(env)) {
+        const last = await moderation.getSystemConfig(SYSTEM_CONFIG_KEYS.sponsorsDailySync);
+        if (last && startedAt - last.updatedAt < SPONSORS_DAILY_SYNC_INTERVAL_MS) {
+          report.sponsors = { status: "not_due" };
+          return;
+        }
+      }
       const activeBefore = await entitlements.countActive("github_sponsors");
       const result = await runSponsorsSync(
         env,
@@ -124,6 +138,9 @@ export async function runReconcile(
       // A sponsorship we cannot read is never confirmed, so its owner would lose Pro after the grace period.
       if (result.status === "ok" && result.unreadable > 0) {
         throw new Error(`${result.unreadable} sponsorships could not be read`);
+      }
+      if (result.status === "ok") {
+        await moderation.setSystemConfig(SYSTEM_CONFIG_KEYS.sponsorsDailySync, {}, startedAt);
       }
     });
     await step("entitlements_repair", async () => {

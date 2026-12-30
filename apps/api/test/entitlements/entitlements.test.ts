@@ -1,3 +1,4 @@
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { SESSION_COOKIE_NAME } from "@vt/auth";
 import {
@@ -10,6 +11,7 @@ import {
   TIER_LIMITS,
   UploadResponseSchema,
 } from "@vt/contracts";
+import type { AppEnv } from "@vt/contracts/env";
 import { createRepos } from "@vt/db";
 import { createRecordingSink, seedTrace, seedUser } from "@vt/test-fixtures";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -26,6 +28,7 @@ import { putUpload, validTraceBytes } from "../uploads/helpers";
 
 const SPONSORS_ENV = { GITHUB_SPONSORS_TOKEN: "ghp_secret_token", GITHUB_SPONSORS_MAINTAINER_ID: "42" };
 const repos = createRepos(env.DB);
+const HOUR = 60 * 60 * 1000;
 let seq = 0;
 
 const mount = (app: ApiApp) => {
@@ -205,17 +208,40 @@ describe("hourly Cron", () => {
     const up = github([[node({ id: "S_cron", sponsor: user(5201) })]]).impl;
     const down = (async () => new Response("", { status: 502 })) as unknown as typeof fetch;
 
-    const first = await cron(start, SPONSORS_ENV, up);
-    expect(first.sponsors).toMatchObject({ status: "ok", confirmed: 1 });
-    expect(first.errors).toEqual([]);
-
-    // A sponsorship GitHub returns in a shape we cannot read is reported while its owner still has Pro.
+    // A sponsorship GitHub returns in a shape we cannot read is reported, and the sync is tried again an hour later.
     const garbled = github([
       [node({ id: "S_cron", sponsor: user(5201) }), node({ id: "S_bad", sponsor: { __typename: "User" } })],
     ]).impl;
     expect((await cron(start, SPONSORS_ENV, garbled)).errors.join("\n")).toMatch(
       /sponsors_sync: 1 sponsorships could not be read/,
     );
+
+    const first = await cron(start, SPONSORS_ENV, up);
+    expect(first.sponsors).toMatchObject({ status: "ok", confirmed: 1 });
+    expect(first.errors).toEqual([]);
+
+    // Once a day: the next hours leave GitHub alone, and the repair still runs.
+    const idle = github([[]]);
+    const manual = await seedUser(env.DB);
+    await repos.entitlements.grantManual({
+      userId: manual,
+      tier: "pro",
+      expiresAt: start + 2 * HOUR,
+      adminId: "adm",
+      reason: "test",
+      now: start,
+    });
+    for (const hour of [1, 23]) {
+      const report = await cron(start + hour * HOUR, SPONSORS_ENV, idle.impl);
+      expect(report.sponsors).toEqual({ status: "not_due" });
+      expect(report.errors).toEqual([]);
+    }
+    expect(idle.seen).toHaveLength(0);
+    expect(await repos.entitlements.getTier(manual)).toBe("free");
+    // Due again after a day, and retried every hour until one succeeds.
+    for (const hour of [24, 25]) {
+      expect((await cron(start + hour * HOUR, SPONSORS_ENV, down)).sponsors.status).toBe("failed");
+    }
     expect(await repos.entitlements.getTier(sponsor)).toBe("pro");
     expect((await repos.traces.findById(kept))?.expiresAt).toBe(NEVER_EXPIRES_AT);
 
@@ -234,6 +260,108 @@ describe("hourly Cron", () => {
     expect(expired.entitlements.ended).toBeGreaterThanOrEqual(1);
     expect(await repos.entitlements.getTier(sponsor)).toBe("free");
     expect((await repos.traces.findById(kept))?.expiresAt).toBe(late + 60 * DAY_MS);
+  });
+});
+
+describe("GitHub Sponsors webhook", () => {
+  const SECRET = "whsec_test";
+  const WEBHOOK_ENV = { ...SPONSORS_ENV, GITHUB_SPONSORS_WEBHOOK_SECRET: SECRET };
+  const t = makeTestApp(mount);
+
+  async function sign(body: string, secret = SECRET): Promise<string> {
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+      "raw",
+      enc.encode(secret),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(body)));
+    return `sha256=${[...mac].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+  }
+
+  /** Sent the way GitHub sends it: no Origin, no cookie. */
+  async function deliver(
+    payload: unknown,
+    opts: { event?: string; signature?: string; env?: object; headers?: Record<string, string> } = {},
+  ): Promise<number> {
+    const body = JSON.stringify(payload);
+    const req = new Request("https://app.test/api/v1/webhooks/github-sponsors", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-GitHub-Event": opts.event ?? "sponsorship",
+        "X-Hub-Signature-256": opts.signature ?? (await sign(body)),
+        ...opts.headers,
+      },
+      body,
+    });
+    const ctx = createExecutionContext();
+    const res = await t.app.fetch(req, { ...(env as unknown as AppEnv), ...(opts.env ?? WEBHOOK_ENV) }, ctx);
+    await waitOnExecutionContext(ctx);
+    return res.status;
+  }
+  const event = (action: string, id: string) => ({ action, sponsorship: { node_id: id } });
+  /** What GitHub's API lists from now on. */
+  const listed = (nodes: unknown[]) => {
+    const seen = { count: 0 };
+    vi.spyOn(globalThis, "fetch").mockImplementation((async (url: RequestInfo | URL, init?: RequestInit) => {
+      seen.count++;
+      return github([nodes]).impl(url, init);
+    }) as typeof fetch);
+    return seen;
+  };
+
+  it("accepts only GitHub's signature, and syncs only for changes that took effect", async () => {
+    const calls = listed([]);
+    const created = event("created", "S_sig");
+    expect(await deliver(created, { env: SPONSORS_ENV })).toBe(404); // no secret configured
+    expect(await deliver(created, { signature: "" })).toBe(401);
+    expect(await deliver(created, { signature: await sign(JSON.stringify(created), "other") })).toBe(401);
+    expect(await deliver(created, { signature: await sign("{}") })).toBe(401);
+    expect(await deliver({ ...created, pad: "x".repeat(300 * 1024) })).toBe(413);
+    // The Origin exemption is not for browsers.
+    expect(await deliver(created, { headers: { Origin: "https://evil.test" } })).toBe(403);
+    expect(await deliver(created, { headers: { Cookie: "a=b" } })).toBe(403);
+    expect(await deliver({ zen: "hi" }, { event: "ping" })).toBe(200);
+    for (const action of ["edited", "pending_cancellation", "pending_tier_change"]) {
+      expect(await deliver(event(action, "S_sig")), action).toBe(200);
+    }
+    expect(calls.count).toBe(0);
+    expect(await deliver(created)).toBe(200);
+    // Fields GitHub does not document may be missing: still a trigger.
+    expect(await deliver({ action: "cancelled" })).toBe(200);
+    expect(calls.count).toBe(2);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status: 502 }));
+    expect(await deliver(created)).toBe(500); // shows as failed on GitHub
+  });
+
+  it("turns Pro on at once, and off at once only when the event and GitHub's list agree", async () => {
+    const sponsor = await seedUser(env.DB);
+    await linkGithub(sponsor, "5601");
+    const active = node({ id: "S_hook", sponsor: user(5601) });
+    const tier = () => repos.entitlements.getTier(sponsor);
+    const step = async (payload: unknown, nodes: unknown[], status = 200) => {
+      t.clock.advance(1000);
+      listed(nodes);
+      expect(await deliver(payload)).toBe(status);
+      return tier();
+    };
+    expect(await step(event("created", "S_hook"), [active])).toBe("pro");
+    // A replayed cancellation while the sponsorship is live, a tier change GitHub's list briefly omits, someone else's
+    // cancellation, and a list with an unreadable entry: none is proof.
+    expect(await step(event("cancelled", "S_hook"), [active])).toBe("pro");
+    expect(await step(event("tier_changed", "S_hook"), [])).toBe("pro");
+    expect(await step(event("cancelled", "S_elsewhere"), [])).toBe("pro");
+    expect(await step(event("cancelled", "S_hook"), [node({ id: "S_hidden", sponsor: null })], 500)).toBe(
+      "pro",
+    );
+
+    expect(await step(event("cancelled", "S_hook"), [])).toBe("free");
+    expect(await step(event("created", "S_hook"), [active])).toBe("pro");
+    const cheap = node({ id: "S_hook", cents: 300, sponsor: user(5601) });
+    expect(await step(event("tier_changed", "S_hook"), [cheap])).toBe("free");
   });
 });
 
