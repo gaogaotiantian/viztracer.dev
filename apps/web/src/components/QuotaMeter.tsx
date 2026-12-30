@@ -1,4 +1,4 @@
-import type { MeResponse } from "@vt/contracts";
+import { approxRawBytes, type MeResponse } from "@vt/contracts";
 import { formatBytes } from "../lib/format";
 import { Card } from "./ui";
 
@@ -30,8 +30,8 @@ export function QuotaMeter({ me }: { me: MeResponse }) {
         </span>
       </div>
       <p className="mt-2 text-xs text-slate-500">
-        Traces up to {formatBytes(limits.maxRawBytes)} uncompressed ({formatBytes(limits.maxCompressedBytes)}{" "}
-        compressed limit) ·{" "}
+        Traces up to {formatBytes(limits.maxCompressedBytes)} compressed (about{" "}
+        {formatBytes(approxRawBytes(limits))} of JSON) ·{" "}
         {limits.retentionDays === null
           ? "traces never expire while you are on Pro"
           : `traces expire after ${limits.retentionDays} days${limits.canExtendExpiry ? " (extendable)" : ""}`}

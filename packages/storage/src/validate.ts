@@ -6,7 +6,7 @@
 //   1. the gzip magic number;
 //   2. the opening of the decompressed data: `{` … `"traceEvents"` within `prefixBytes`, from decompressing only
 //      the first `HEAD_BYTES` of the body;
-//   3. the uncompressed size that the gzip trailer declares (ISIZE, the last four bytes), against the tier cap.
+//   3. the uncompressed size that the gzip trailer declares (ISIZE, the last four bytes), against the raw-size ceiling.
 //
 // What this does not do: verify the rest of the gzip data, or measure the real decompressed size. ISIZE is whatever
 // the client wrote there (and is the size modulo 2^32, of the last member only), so the raw-size cap holds for
@@ -15,7 +15,7 @@
 import { ApiError, MAX_DECOMPRESSED_BYTES_V1 } from "@vt/contracts";
 
 export interface TraceValidatorOptions {
-  /** Tier raw upload limit, bounded by the absolute `MAX_DECOMPRESSED_BYTES_V1` ceiling. Compared with ISIZE. */
+  /** Raw-size ceiling (the same for every tier), never above `MAX_DECOMPRESSED_BYTES_V1`. Compared with ISIZE. */
   maxDecompressedBytes?: number;
   /** How many decompressed bytes may be inspected for the opening `{` + `"traceEvents"`. Default 4096. */
   prefixBytes?: number;

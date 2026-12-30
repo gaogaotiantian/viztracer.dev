@@ -119,7 +119,7 @@ Every error from the app origin is JSON:
 | 400    | `INVALID_TRACE_JSON`           | The decompressed data is not a trace (see Upload).                                                             |
 | 400    | `CHECKSUM_MISMATCH`            | `X-Trace-Sha256` does not match the bytes received.                                                            |
 | 413    | `FILE_TOO_LARGE`               | Compressed size is over the limit (`details.maxBytes`).                                                        |
-| 413    | `DECOMPRESSION_LIMIT_EXCEEDED` | Uncompressed size is over the limit.                                                                           |
+| 413    | `DECOMPRESSION_LIMIT_EXCEEDED` | The uncompressed size the gzip trailer declares is over `limits.maxRawBytes`.                                  |
 | 403    | `QUOTA_EXCEEDED`               | Trace count or storage quota reached (`details.limit`, `used`, `max`).                                         |
 | 429    | `RATE_LIMITED`                 | With `details.scope`: per-minute limit, retry after `Retry-After` seconds. Without it: the daily upload limit. |
 | 451    | `BLOCKED_HASH`                 | This content was removed by moderation and cannot be uploaded.                                                 |
@@ -147,8 +147,8 @@ is signed in.
     "tier": "free"
   },
   "limits": {
-    "maxRawBytes": 209715200,
-    "maxCompressedBytes": 26214400,
+    "maxRawBytes": 536870912,
+    "maxCompressedBytes": 20971520,
     "maxUploadsPerDay": 15,
     "maxStoredTraces": 25,
     "maxTotalBytes": 524288000,
@@ -206,6 +206,14 @@ Needs `traces:write`. The body is the gzip-compressed trace, sent in one request
   `processCount`, `threadCount`, `viztracerVersion`, `overflow`.
 
 The decompressed data must be a JSON object whose first 4096 bytes contain `"traceEvents"`.
+
+`limits.maxCompressedBytes` is the size limit of the account's tier: check it after compressing. The
+server enforces it. `limits.maxRawBytes` is a safety ceiling that is the same for every tier. The server
+does not decompress the whole body to measure it; it only compares the size the gzip trailer declares.
+A client must measure the uncompressed size itself and refuse a trace over `limits.maxRawBytes` before
+uploading. A client that
+downloads a trace must also cap the bytes it decompresses, because the stored size is only what the
+uploader declared.
 
 Response `201`:
 

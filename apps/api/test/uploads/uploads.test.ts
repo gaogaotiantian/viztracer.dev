@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import {
   actorKeyForIp,
   actorKeyForUser,
+  approxRawBytes,
   normalizeIpPrefix,
   PENDING_UPLOAD_TTL_MS,
   sha256Hex,
@@ -51,6 +52,11 @@ describe("registered upload", () => {
 
     const rows = await traceRows();
     expect(rows).toEqual([{ id: body.trace.id, state: "active" }]);
+    // The raw size the gzip trailer declares is stored with the trace.
+    const stored = await env.DB.prepare("SELECT raw_bytes FROM traces WHERE id = ?1")
+      .bind(body.trace.id)
+      .first<{ raw_bytes: number | null }>();
+    expect(stored?.raw_bytes).toBe(new TextEncoder().encode(await gunzipText(bytes)).byteLength);
     const obj = await env.TRACE_BUCKET.get(`traces/${body.trace.id}.json.gz`);
     expect(obj?.httpMetadata?.contentType).toBe("application/gzip");
     expect(await gunzipText(new Uint8Array((await obj?.arrayBuffer()) ?? new ArrayBuffer(0)))).toBe(
@@ -210,7 +216,7 @@ describe("pre-checks and validation failures", () => {
     const t = makeUploadApp({ auth: anon() });
     const res = await putUpload(t, await validTraceBytes(), {
       turnstile: "tok",
-      contentLength: 10 * 1024 * 1024 + 1,
+      contentLength: 5 * 1024 * 1024 + 1, // one byte over the anonymous limit
       body,
     });
     expect([res.status, await errorCode(res)]).toEqual([413, "FILE_TOO_LARGE"]);
@@ -218,14 +224,15 @@ describe("pre-checks and validation failures", () => {
     expect(await traceRows()).toEqual([]);
   });
 
-  it("enforces the anonymous raw cap while accepting the same compressed trace for free accounts", async () => {
+  it("limits a tier by compressed size only: a trace that compresses well may be larger than usual", async () => {
     // Valid JSON, generated a chunk at a time; no large raw allocation or committed fixture.
+    const rawBytes = approxRawBytes(TIER_LIMITS.anonymous) + 1;
     function* trace() {
       const prefix = '{"traceEvents":[';
       const suffix = "]}";
       const block = " ".repeat(1024 * 1024);
       yield prefix;
-      let remaining = TIER_LIMITS.anonymous.maxRawBytes + 1 - prefix.length - suffix.length;
+      let remaining = rawBytes - prefix.length - suffix.length;
       while (remaining > 0) {
         const chunk = block.slice(0, remaining);
         yield chunk;
@@ -235,22 +242,10 @@ describe("pre-checks and validation failures", () => {
     }
     const bytes = await readAll(gzipStream(generatorToStream(trace())));
     expect(bytes.byteLength).toBeLessThan(TIER_LIMITS.anonymous.maxCompressedBytes);
-    const anonymous = await putUpload(makeUploadApp({ auth: anon() }), bytes, { turnstile: "tok" });
-    expect(anonymous.status).toBe(413);
-    expect(await anonymous.json()).toMatchObject({
-      error: {
-        code: "DECOMPRESSION_LIMIT_EXCEEDED",
-        message: "This trace is larger than the 50 MB limit for uncompressed traces.",
-      },
-    });
-    expect(await traceRows()).toEqual([]);
-    expect(await r2Keys()).toEqual([]);
-
-    const uid = await seedUser(env.DB);
-    const registered = await putUpload(makeUploadApp({ auth: userAuth({ id: uid }) }), bytes);
-    expect(registered.status).toBe(201);
-    expect((await traceRows()).map((row) => row.state)).toEqual(["active"]);
-    expect(await r2Keys()).toHaveLength(1);
+    const res = await putUpload(makeUploadApp({ auth: anon() }), bytes, { turnstile: "tok" });
+    expect(res.status).toBe(201);
+    const row = await env.DB.prepare("SELECT raw_bytes FROM traces").first<{ raw_bytes: number | null }>();
+    expect(row?.raw_bytes).toBe(rawBytes);
   });
 
   it("rejects a missing or zero Content-Length, bad sha header and meta", async () => {

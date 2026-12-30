@@ -1,4 +1,4 @@
-import { SPONSORS_URL, TIER_LIMITS } from "@vt/contracts";
+import { approxRawBytes, SPONSORS_URL, TIER_LIMITS } from "@vt/contracts";
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { Layout } from "../src/components/Layout";
@@ -120,7 +120,7 @@ it("links from How it works to the public plan comparison and sign-in dialog", a
   ]);
   expect(view.container.textContent).toContain("VizTracer ≥ 2.0.0");
   expect(view.container.textContent).toContain("uploaded unmodified to a private account");
-  expect(view.container.textContent).not.toContain(formatBytes(TIER_LIMITS.free.maxRawBytes));
+  expect(view.container.textContent).not.toContain(formatBytes(approxRawBytes(TIER_LIMITS.free)));
   await click(view.container.querySelector('main a[href="/plans"]'));
   for (const [label, limits] of [
     ["Free account", TIER_LIMITS.free],
@@ -129,7 +129,7 @@ it("links from How it works to the public plan comparison and sign-in dialog", a
     const card = Array.from(view.container.querySelectorAll("section")).find(
       (section) => section.querySelector("h2")?.textContent === label,
     );
-    expect(card?.textContent).toContain(formatBytes(limits.maxRawBytes));
+    expect(card?.textContent).toContain(`~${formatBytes(approxRawBytes(limits))}`);
     expect(card?.textContent).toContain(formatBytes(limits.maxCompressedBytes));
     expect(card?.textContent).toContain(`${limits.retentionDays} days`);
   }

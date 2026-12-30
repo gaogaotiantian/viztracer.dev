@@ -1,4 +1,10 @@
-import { SPONSORS_MIN_MONTHLY_CENTS, SPONSORS_URL, TIER_LIMITS, type TierId } from "@vt/contracts";
+import {
+  approxRawBytes,
+  SPONSORS_MIN_MONTHLY_CENTS,
+  SPONSORS_URL,
+  TIER_LIMITS,
+  type TierId,
+} from "@vt/contracts";
 import { useOutletContext } from "react-router";
 import type { LayoutContext } from "../components/Layout";
 import { Button, CARD, LinkButton, PageTitle } from "../components/ui";
@@ -92,11 +98,14 @@ export function PlansPage() {
                 )}
               </div>
               <div className="space-y-5 p-4 @xs:p-6">
-                <dl className="grid grid-cols-3 gap-2 text-xs text-slate-600 @sm:text-sm">
+                <dl className="grid grid-cols-[1.25fr_0.8fr_1.1fr] gap-2 text-xs text-slate-600 @sm:text-sm">
                   <div>
                     <dt>Trace size</dt>
-                    <dd className="mt-1 text-base font-semibold text-slate-900 @xs:text-lg @sm:text-2xl">
-                      {formatBytes(limits.maxRawBytes)}
+                    <dd className="mt-1 text-base font-semibold whitespace-nowrap text-slate-900 @xs:text-lg @sm:text-2xl">
+                      ~{formatBytes(approxRawBytes(limits))}
+                    </dd>
+                    <dd className="mt-0.5 text-xs whitespace-nowrap text-slate-500">
+                      {formatBytes(limits.maxCompressedBytes)} compressed
                     </dd>
                   </div>
                   <div>
@@ -122,7 +131,6 @@ export function PlansPage() {
                         ? `Up to ${limits.maxStoredTraces} traces · no expiry while you sponsor`
                         : `Up to ${limits.maxStoredTraces} traces · extendable expiry`}
                   </li>
-                  <li>{formatBytes(limits.maxCompressedBytes)} compressed limit</li>
                 </ul>
               </div>
             </section>
@@ -130,7 +138,8 @@ export function PlansPage() {
         })}
       </div>
       <p className="mx-auto max-w-2xl text-center text-sm leading-relaxed text-slate-600">
-        Trace size is measured before compression. We check both sizes before upload.
+        Trace sizes are estimates for a typical JSON trace. Traces are compressed before upload, and the limit
+        applies to the compressed file.
         <br />
         Local viewing has no upload limits.
       </p>

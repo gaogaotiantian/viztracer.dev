@@ -39,7 +39,7 @@ export interface TraceRecord {
   shareToken: string | null;
   anonDeleteHash: string | null;
   compressedBytes: number;
-  /** Uncompressed size measured while storing; null for rows stored before it was recorded. */
+  /** Uncompressed size as the upload declared it (gzip trailer). Display only: never bill or limit by it. */
   rawBytes: number | null;
   sha256: string;
   hasSourceCode: boolean;
@@ -148,7 +148,7 @@ export interface ActivatePendingInput {
   shareToken: string | null;
   utcDay: string;
   now: number;
-  /** Measured uncompressed size, when the upload stream reports it. */
+  /** Uncompressed size the upload declared, as the upload stream reports it. */
   rawBytes?: number | null;
 }
 export type ActivateResult = { ok: true; trace: TraceRecord } | { ok: false };

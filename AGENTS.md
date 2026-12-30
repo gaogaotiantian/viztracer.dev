@@ -13,7 +13,7 @@ browser login via the OAuth device flow (PLAN §14.6); the public HTTP reference
 `docs/cli-api.md`. v1.0 also has the Pro tier through GitHub Sponsors (PLAN §14.7): the `entitlements`
 table is the source of truth, `user_profiles.tier` is a cache that only `EntitlementRepo` writes, and
 tier-dependent writes (reservation, restore, expiry) decide in SQL, never from a tier read earlier in
-the request. Nothing else from Appendix A (Paddle billing, multipart > 32 MiB, ACLs, E2EE) may appear
+the request. Nothing else from Appendix A (Paddle billing, multipart uploads, ACLs, E2EE) may appear
 in v1.0 — no dormant fields, tables, error codes or tiers.
 
 ## Single-owner file map (PLAN.md §11)
@@ -101,6 +101,11 @@ avoids fetching the pinned commit from GitHub. The VizTracer repo is read-only t
 - Enumerated columns (`tier`, `status`, `state`, `visibility`, …) are plain `TEXT` with no `CHECK`, so a
   new value never needs a table rebuild. Validate them in code, and never rewrite a value the running
   build does not know (a rollback must not downgrade accounts on a newer tier).
+- The server does not decompress uploads. The compressed size (`maxCompressedBytes`) is the only per-tier
+  size limit: the browser checks it after compressing and the server enforces it. `maxRawBytes` is one
+  ceiling for every tier, compared only with the size the gzip trailer declares, so `traces.raw_bytes` is
+  client-supplied: show it, never use it for quota or billing. Show a tier's trace size with
+  `approxRawBytes`, and keep `maxTotalBytes` equal to `maxStoredTraces * maxCompressedBytes`.
 - A trace that never expires stores `NEVER_EXPIRES_AT` in `traces.expires_at`; the API sends
   `expiresAt: null`. Use `expiryFor` / `expiresAtForApi` from `@vt/contracts`, never the raw number.
 - Logs must never contain share tokens, tickets, delete tokens, access tokens (`vt_pat_…`), cookies,

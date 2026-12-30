@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ApiError,
   ApiErrorSchema,
+  approxRawBytes,
   base64UrlDecode,
   base64UrlEncode,
   CreateApiTokenRequestSchema,
@@ -18,6 +19,7 @@ import {
   r2KeyFor,
   randomToken,
   sha256Hex,
+  TIER_LIMITS,
   TicketPayloadSchema,
   toErrorBody,
   UploadHeaderMetaSchema,
@@ -99,6 +101,23 @@ describe("schemas", () => {
     for (const code of ErrorCodeSchema.options) expect(ERROR_HTTP_STATUS[code]).toBeGreaterThanOrEqual(400);
     expect(new ApiError("QUOTA_EXCEEDED").status).toBe(403);
     expect(ApiErrorSchema.safeParse(toErrorBody("NOT_FOUND", "nope", "req1", { a: 1 })).success).toBe(true);
+  });
+});
+
+describe("tier limits", () => {
+  it("follow one rule: the compressed size is the tier limit, storage is traces x compressed", () => {
+    const MiB = 1024 * 1024;
+    expect(
+      (["anonymous", "free", "pro"] as const).map((tier) => TIER_LIMITS[tier].maxCompressedBytes / MiB),
+    ).toEqual([5, 20, 50]);
+    for (const limits of Object.values(TIER_LIMITS)) {
+      // One raw-size ceiling for every tier; the size users are shown stays under it.
+      expect(limits.maxRawBytes).toBe(512 * MiB);
+      expect(approxRawBytes(limits)).toBe(10 * limits.maxCompressedBytes);
+      if (limits.maxStoredTraces !== null) {
+        expect(limits.maxTotalBytes).toBe(limits.maxStoredTraces * limits.maxCompressedBytes);
+      }
+    }
   });
 });
 

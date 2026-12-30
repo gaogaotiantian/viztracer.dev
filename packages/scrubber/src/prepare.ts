@@ -23,7 +23,7 @@ export interface PrepareRuntimeOptions {
   inspect?: InspectResult | undefined;
 }
 
-/** SHA-256 of the final gzip uses SubtleCrypto over the output Blob; refuse absurd sizes (tier caps are 25 MiB). */
+/** SHA-256 of the final gzip uses SubtleCrypto over the output Blob; refuse absurd sizes (tier caps are far below). */
 const MAX_HASHABLE_BYTES = 256 * 1024 * 1024;
 const VERSION_RE = /^[0-9a-zA-Z._+-]{1,32}$/;
 
