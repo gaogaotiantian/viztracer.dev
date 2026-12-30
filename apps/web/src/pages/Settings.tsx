@@ -1,6 +1,6 @@
 import { ApiClientError, SPONSORS_MIN_MONTHLY_CENTS, SPONSORS_URL, type UserProfile } from "@vt/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { AccessTokens } from "../components/AccessTokens";
 import {
   Button,
@@ -165,12 +165,16 @@ function Plan({
           <a href={SPONSORS_URL} target="_blank" rel="noopener noreferrer" className={textLink}>
             Sponsor VizTracer on GitHub
           </a>{" "}
-          at ${SPONSORS_MIN_MONTHLY_CENTS / 100} a month or more to get Pro: your traces never expire.{" "}
+          at ${SPONSORS_MIN_MONTHLY_CENTS / 100} a month or more from a personal account for complimentary Pro
+          access.{" "}
           {user.githubLinked
             ? "Pro normally turns on within a few minutes of sponsoring. If it hasn't, check now."
             : "Connect the GitHub account you sponsor with so we can find the sponsorship."}
         </p>
       )}
+      <Link className={textLink} to="/legal/terms">
+        Sponsorship and refund terms
+      </Link>
       {user.tier !== "pro" && (
         <div className="flex flex-wrap gap-2">
           {user.githubLinked ? (
